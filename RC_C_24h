@@ -1,14 +1,16 @@
 # ======================================================================================================================
-#  TEMA 1. TASA DE 24 h: DIC (agua) y CO2 (headspace)  -- version 2, solo botellas FINAL
+#  TEMA 1. TASA DE 24 h: DIC (agua) y CO2 (headspace)  -- solo botellas FINAL
 #  Script NUEVO e independiente. Colores: negro = sitio A, celeste = sitio B. Un panel para Dry y otro para Wet.
-#  SIN pruebas estadisticas.  Una figura para el DIC y otra para el CO2 (lineas de promedios, barras = +-1 SD).
+#  SIN pruebas estadisticas.  Lineas de promedios, barras = +-1 SD.
 #
-#  COMO SE CALCULA LA TASA (cada botella FINAL estuvo cerrada 24 h = 1 dia, asi que "por 24 h" = "por dia"):
+#  COMO SE CALCULA (cada botella FINAL estuvo cerrada 24 h = 1 dia, asi que "por 24 h" = "por dia"):
 #    DIC  = DIC de la botella final (agua OL + PW, mmol)  MENOS  promedio del DIC de las 4 botellas INITIAL del mismo grupo y tiempo.
 #    CO2  = CO2 del headspace de la botella final (umol)  MENOS  promedio del headspace de las 4 INITIAL (= aire del laboratorio, el blanco).
-#    Estos dos valores por botella ya vienen calculados en la planilla (columnas DIC_24h_mmoldia-1 y C_neto_CO2_umol).
+#    Estos valores por botella ya vienen calculados en la planilla (columnas DIC_24h_mmoldia-1 y C_neto_CO2_umol).
 #    El script solo hace, por grupo (sitio x tratamiento) y tiempo: n, promedio, SD y error estandar de esas botellas.
-#  SALIDAS (carpeta_sal): T1_tasas_resumen.csv, T1_tasas_resumen_compacto.csv (tabla para la presentacion: promedio, SD y n en columnas separadas), T1_tasas_tabla.csv, T1_tasas_por_botella.csv, T1_tasas_t0_error.csv, T1_tasas_fig_DIC.png, T1_tasas_fig_CO2.png
+#  El DIC se mira solo en Wet (solo_wet = TRUE en la tabla vars): Dry no tiene agua despues de t0.
+#  SALIDAS (carpeta_sal): T1_tasas_resumen_compacto.csv (tabla para la presentacion: columnas tema, tipo, variable, unidad, tiempo,
+#     promedio, SD y n por grupo, semana), T1_tasas_tabla.csv, T1_tasas_por_botella.csv, T1_tasas_t0_error.csv, una figura por variable.
 # ======================================================================================================================
 library(tidyverse)
 
@@ -16,18 +18,19 @@ archivo      <- "C:/Experimentcalcite/data/planilla_total.csv"
 carpeta_out  <- "C:/Experimentcalcite/resultados"
 codificacion <- "UTF-8"
 prefijo      <- "T1_tasas"
+tema_id      <- "T1"                                   # etiqueta de la tabla (primera columna del resumen)
+tipo         <- "24 h"                                     # "24 h" (botellas final) o "largo plazo" (botellas initial)
 dias         <- c(0, 14, 28, 56, 77)                     # dias de t0..t4
 sem          <- dias / 7                                 # semanas desde t0 (0, 2, 4, 8, 11): lo que se escribe en los ejes
 excluir_ids  <- character(0)                              # p.ej. c("t4I-AW1") para quitar botellas raras
-dic_solo_wet <- TRUE                                      # TRUE = el DIC se mira solo en Wet (Dry no tiene agua despues de t0)
 mostrar_botellas <- FALSE                                 # TRUE = dibuja ademas cada botella como punto pequeno y palido
 col_site     <- c(A = "#1A1A1A", B = "#4FC3F7")
 etiq_site    <- c(A = "A (Low OM)", B = "B (High OM)")
 
 vars <- tribble(
-    ~col,                ~etiqueta, ~ylab,                                           ~titulo,                                                                    ~corto,
-    "DIC_24h_mmoldia-1", "DIC",     "DIC final - inicial en 24 h (mmol por dia)",    "DIC acumulado en 24 h (final - inicial) en cada tiempo, 11 semanas de incubacion", "DIC",
-    "C_neto_CO2_umol",   "CO2",     "CO2 del headspace en 24 h (\u00b5mol por dia)",  "CO2 acumulado en 24 h en cada tiempo, 11 semanas de incubacion",                   "CO2"
+    ~col,                ~etiqueta, ~ylab,                                              ~titulo,                                                                            ~corto, ~unidad,       ~dec, ~solo_wet,
+    "DIC_24h_mmoldia-1", "DIC",     "DIC final - inicial en 24 h (mmol por dia)",       "DIC acumulado en 24 h (final - inicial) en cada tiempo, 11 semanas de incubacion", "DIC",   "mmol/dia",    4,    TRUE,
+    "C_neto_CO2_umol",   "CO2",     "CO2 del headspace en 24 h (\u00b5mol por dia)",     "CO2 acumulado en 24 h en cada tiempo, 11 semanas de incubacion",                   "CO2",   "umol/dia",    2,    FALSE
 )
 
 carpeta_sal <- file.path(carpeta_out, prefijo)
@@ -62,7 +65,8 @@ b <- map_dfr(seq_len(nrow(vars)), function(i) {
     mutate(dia = dias[tiempo + 1])
 if (nrow(b) == 0) stop("Ninguna botella final con numero en esas columnas. Revisa el CSV.")
 b_todo <- b                                               # copia con Dry + Wet (para el error experimental de t0)
-if (dic_solo_wet) b <- b %>% filter(!(variable == "DIC" & trt == "Dry"))
+b <- b %>% left_join(select(vars, etiqueta, solo_wet), by = c("variable" = "etiqueta")) %>%
+    filter(!(solo_wet & trt == "Dry")) %>% select(-solo_wet)   # variables con solo_wet = TRUE se miran solo en Wet
 write.csv2(b, file.path(carpeta_sal, paste0(prefijo, "_por_botella.csv")), row.names = FALSE)
 
 # --- 3) tabla: n, promedio, SD y error estandar por grupo y tiempo ------------------------------------------------------------
@@ -72,31 +76,20 @@ cat("\n--- Tasa de 24 h: n, promedio y SD por grupo y tiempo ---\n")
 print(res %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf, width = Inf)
 write.csv2(res, file.path(carpeta_sal, paste0(prefijo, "_tabla.csv")), row.names = FALSE)
 
-# --- 3b) TABLA RESUMEN: promedio y SD del delta DIC y del CO2, una fila por grupo y tiempo -------------------------------------
-resumen <- res %>%
-    mutate(semana = round(dia / 7, 1)) %>%
-    select(variable, trt, site, tiempo, semana, n, media, desv) %>%
-    pivot_wider(names_from = variable, values_from = c(n, media, desv), names_glue = "{variable}_{.value}") %>%
-    arrange(trt, site, tiempo) %>%
-    select(trt, site, tiempo, semana, DIC_n, DIC_media, DIC_desv, CO2_n, CO2_media, CO2_desv) %>%
-    rename(tratamiento = trt, sitio = site,
-           DIC_media_mmol_dia = DIC_media, DIC_SD_mmol_dia = DIC_desv,
-           CO2_media_umol_dia = CO2_media, CO2_SD_umol_dia = CO2_desv) %>%
-    mutate(across(where(is.double), ~ round(.x, 4)))
-cat("\n--- TABLA RESUMEN (delta DIC = final - inicial en 24 h, mmol/dia; CO2 headspace en 24 h, umol/dia) ---\n")
-print(resumen, n = Inf, width = Inf)
-write.csv2(resumen, file.path(carpeta_sal, paste0(prefijo, "_resumen.csv")), row.names = FALSE)
-
-# --- 3c) TABLA COMPACTA para la presentacion: filas = tiempo; por cada grupo (AD, AW, BD, BW) 3 columnas: promedio, SD y n ---------
+# --- 3c) TABLA COMPACTA para la presentacion (mismos encabezados en todos los temas: se pueden apilar en una sola pestana) -------
 grupos <- c("AD", "AW", "BD", "BW")                       # A/B = sedimento, D/W = Dry/Wet
 compacto <- res %>%
-    mutate(grupo = paste0(site, ifelse(trt == "Dry", "D", "W")), semana = round(dia / 7, 1)) %>%
-    select(variable, tiempo, semana, grupo, media, desv, n) %>%
+    left_join(select(vars, etiqueta, unidad, dec), by = c("variable" = "etiqueta")) %>%
+    mutate(grupo = paste0(site, ifelse(trt == "Dry", "D", "W")), semana = round(dia / 7, 1),
+           media = round(media, dec), desv = round(desv, dec)) %>%
+    select(variable, unidad, tiempo, semana, grupo, media, desv, n) %>%
     pivot_wider(names_from = grupo, values_from = c(media, desv, n), names_glue = "{grupo}_{.value}") %>%
     rename_with(~ sub("_desv$", "_SD", .x)) %>%
-    select(variable, tiempo, semana, all_of(as.vector(t(outer(grupos, c("_media", "_SD", "_n"), paste0))))) %>%
+    mutate(variable = factor(variable, levels = vars$etiqueta), tema = tema_id, tipo = tipo) %>%
     arrange(variable, tiempo) %>%
-    mutate(across(ends_with(c("_media", "_SD")), ~ ifelse(variable == "DIC", round(.x, 4), round(.x, 2))))
+    mutate(variable = as.character(variable)) %>%
+    select(tema, tipo, variable, unidad, tiempo,
+           AD_media, AD_SD, AW_media, AW_SD, BD_media, BD_SD, BW_media, BW_SD, AD_n, AW_n, BD_n, BW_n, semana)
 cat("\n--- TABLA COMPACTA: promedio, SD y n por tiempo y grupo (A/B = sedimento, D/W = Dry/Wet) ---\n")
 print(compacto, n = Inf, width = Inf)
 write.csv2(compacto, file.path(carpeta_sal, paste0(prefijo, "_resumen_compacto.csv")), row.names = FALSE)
