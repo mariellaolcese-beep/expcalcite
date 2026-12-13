@@ -21,10 +21,12 @@ prefijo      <- "T5_Ca"
 tema_id      <- "T5"                                   # etiqueta de la tabla (primera columna del resumen)
 dias         <- c(0, 14, 28, 56, 77)                     # dias de t0..t4
 sem          <- dias / 7                                 # semanas desde t0 (0, 2, 4, 8, 11): lo que se escribe en los ejes
-excluir_ids  <- character(0)                              # p.ej. c("t4I-AW1") para quitar botellas raras
+excluir_ids  <- character(0)                              # botellas que se quitan de TODO (liquido y solido)
+excluir_solido <- c("t4I-AW1")                             # botellas que se quitan SOLO del solido y de la suma: Ca del solido -39 % bajo t0 (imposible: el Ca del agua cambia ~0.02 mmol).
+                                                           # Su Ca liquido si es valido y se conserva. Ponla en character(0) para incluirla.
 mostrar_botellas <- FALSE                                 # TRUE = dibuja ademas cada botella como punto pequeno y palido
-col_site     <- c(A = "#1A1A1A", B = "#4FC3F7")
-etiq_site    <- c(A = "A (Low OM)", B = "B (High OM)")
+col_site     <- c(A = "#1A1A1A", B = "#8DB3C9")   # negro y celeste grisaceo pastel
+etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
 
 vars <- tribble(
     ~col, ~etiqueta, ~ylab, ~titulo, ~fig, ~unidad, ~dec, ~solo_wet, ~stage, ~en_fig,
@@ -46,10 +48,10 @@ vars <- tribble(
 # --- figuras que se dibujan (una por variable, sin apilar): solo estas 4 -------------------------------------------------------
 vars$en_fig <- vars$etiqueta %in% c("Ca liquido %", "Ca liquido entre tiempos mmol por dia", "Ca solido %", "Ca solido entre tiempos mmol por dia")
 poner <- function(et, ylab, titulo) { k <- which(vars$etiqueta == et); vars$ylab[k] <<- ylab; vars$titulo[k] <<- titulo }
-poner("Ca liquido %", "Ca del liquido (% frente a t0)", "Ca del liquido: cambio frente a t0 en 11 semanas de incubacion")
-poner("Ca liquido entre tiempos mmol por dia", "Cambio de Ca liquido (mmol por dia)", "Ca del liquido: cambio por dia entre tiempos consecutivos")
-poner("Ca solido %", "Ca del solido (% frente a t0)", "Ca del solido: cambio frente a t0 en 11 semanas de incubacion")
-poner("Ca solido entre tiempos mmol por dia", "Cambio de Ca solido (mmol por dia)", "Ca del solido: cambio por dia entre tiempos consecutivos")
+poner("Ca liquido %", "Change in dissolved Ca (% relative to t0)", "Calcium in the water relative to the start of the experiment")
+poner("Ca liquido entre tiempos mmol por dia", "Change in dissolved Ca (mmol per day)", "Calcium in the water: change per day between consecutive sampling times")
+poner("Ca solido %", "Change in sediment Ca (% relative to t0)", "Calcium in the sediment relative to the start of the experiment")
+poner("Ca solido entre tiempos mmol por dia", "Change in sediment Ca (mmol per day)", "Calcium in the sediment: change per day between consecutive sampling times")
 
 carpeta_sal <- file.path(carpeta_out, prefijo)
 dir.create(carpeta_sal, showWarnings = FALSE, recursive = TRUE)
@@ -80,6 +82,7 @@ b <- map_dfr(seq_len(nrow(vars)), function(i) {
         filter(stage == vars$stage[i])
 }) %>%
     filter(!is.na(site), !is.na(trt), !is.na(tiempo), !is.na(v), !sample_id %in% excluir_ids) %>%
+    filter(!(sample_id %in% excluir_solido & grepl("solido|suma", variable))) %>%
     mutate(dia = dias[tiempo + 1]) %>%
     filter(!(grepl("entre tiempos", variable) & tiempo == 0))   # t0 no tiene tiempo anterior
 if (nrow(b) == 0) stop("Ninguna botella con numero en esas columnas. Revisa el CSV.")
@@ -133,9 +136,9 @@ grafica <- function(i) {
     dd  <- b %>% filter(variable %in% nom)
     if (!any(d$trt == "Dry" & d$tiempo > 0)) { d <- d %>% filter(trt == "Wet"); dd <- dd %>% filter(trt == "Wet") }   # sin Dry despues de t0: no se muestra
     n_max <- max(d$n)
-    exc   <- d %>% filter(n != n_max) %>% mutate(txt = paste0(variable, " ", trt, " ", site, " t", tiempo, ": n = ", n))
-    cap   <- paste0("Solo botellas ", unique(vars$stage[ii]), ". n = ", n_max, " botellas por punto",
-                    if (nrow(exc) > 0) paste0(" (excepto ", paste(exc$txt, collapse = "; "), ")") else "", ".")
+    exc   <- d %>% filter(n != n_max) %>% mutate(txt = paste0(trt, " site ", site, " t", tiempo, ": n = ", n))
+    cap   <- paste0("Initial bottles only (bottles sacrificed at each sampling time). n = ", n_max, " bottles per point",
+                    if (nrow(exc) > 0) paste0(" (except ", paste(exc$txt, collapse = "; "), ")") else "", ".")
     etq   <- paste0(nom, " (", vars$unidad[ii], ")")
     d     <- d  %>% mutate(variable = factor(variable, levels = nom, labels = etq))
     dd    <- dd %>% mutate(variable = factor(variable, levels = nom, labels = etq))
@@ -148,10 +151,10 @@ grafica <- function(i) {
         geom_errorbar(aes(ymin = media - desv, ymax = media + desv), width = 0.12, position = dod, linewidth = 0.5) +
         geom_point(position = dod, size = 3) +
         (if (una) facet_wrap(~ trt, nrow = 1) else facet_grid(variable ~ trt, scales = "free_y")) +
-        scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4, "\n(semana ", sem, ")")) +
-        scale_colour_manual(values = col_site, labels = etiq_site, name = "Sitio") +
-        labs(x = NULL, y = if (una) vars$ylab[ii] else "valor (unidad en el titulo de cada fila)", title = vars$titulo[ii[1]],
-             subtitle = "Punto = promedio de las botellas; barra = +-1 SD.", caption = cap) + tema
+        scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4)) +
+        scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
+        labs(x = "Sampling time", y = if (una) vars$ylab[ii] else "value", title = vars$titulo[ii[1]],
+             subtitle = "Dot = mean of the initial bottles of each group; bars = standard deviation (SD) among those bottles.", caption = cap) + tema
     list(p = p, alto = if (una) 5 else 3.2 * length(ii) + 1)
 }
 for (i in which(vars$en_fig)) {
@@ -159,4 +162,152 @@ for (i in which(vars$en_fig)) {
     print(r$p)
     ggsave(file.path(carpeta_sal, paste0(prefijo, "_fig_", gsub("[^A-Za-z0-9]+", "_", vars$etiqueta[i]), ".png")), r$p, width = 9, height = 5, dpi = 300)
 }
+
+# ======================================================================================================================
+# 5) ESTADISTICA SIMPLE DEL CALCIO (exploratoria: n = 4 botellas por grupo y tiempo, asi que solo detecta diferencias grandes)
+#    - ANOVA: sitio (A/B), tratamiento (Dry/Wet, solo en el solido) y tiempo como factores, con sus interacciones.
+#    - Comparaciones por pares (t de Welch, p corregido con Holm): A vs B en cada tiempo, y Dry vs Wet en cada sitio y tiempo (solido).
+#    - Antes de cada ANOVA se revisan los supuestos (normalidad y varianzas iguales) y se corre tambien el ANOVA sobre rangos.
+#    Salidas: T5_Ca_estadistica_anova.csv y T5_Ca_estadistica_pares.csv (carpeta de resultados).
+# ======================================================================================================================
+conjuntos <- list("sin botellas excluidas (ver excluir_ids)" = character(0))   # b ya no incluye las botellas de excluir_ids
+analisis <- tribble(
+    ~variable,                               ~solo_wet, ~desde, ~terminos,
+    "Ca liquido mmol",                       TRUE,      1,      "site * tiempo_f",
+    "Ca liquido entre tiempos mmol por dia", TRUE,      1,      "site * tiempo_f",
+    "Ca solido mmol",                        FALSE,     0,      "site * trt * tiempo_f",
+    "Ca solido entre tiempos mmol por dia",  FALSE,     1,      "site * trt * tiempo_f"
+)
+imprimir <- function(x) {        # imprime sin que un problema de formato detenga el script (los CSV se guardan igual)
+    tryCatch(print(as.data.frame(x), row.names = FALSE),
+             error = function(e) cat("(no se pudo imprimir en pantalla; el resultado esta en el CSV)\n"))
+}
+p_welch <- function(x, y) {
+    if (length(x) < 2 || length(y) < 2) return(NA_real_)
+    tryCatch(t.test(x, y)$p.value, error = function(e) NA_real_)
+}
+lista_aov <- list(); lista_par <- list(); lista_diag <- list()
+tabla_aov <- function(m, metodo, cj, variable) {
+    a <- as.data.frame(summary(m)[[1]])
+    a$termino <- trimws(rownames(a)); rownames(a) <- NULL
+    a %>% transmute(conjunto = cj, variable = variable, metodo = metodo, termino, gl = Df, F_valor = `F value`, p = `Pr(>F)`)
+}
+for (cj in names(conjuntos)) {
+    for (i in seq_len(nrow(analisis))) {
+        d <- b %>% filter(variable == analisis$variable[i], tiempo >= analisis$desde[i], !sample_id %in% conjuntos[[cj]])
+        if (analisis$solo_wet[i]) d <- d %>% filter(trt == "Wet")
+        d <- d %>% mutate(tiempo_f = factor(tiempo), site = droplevels(site), trt = droplevels(trt))
+        if (nrow(d) < 6) next
+        m <- aov(as.formula(paste("v ~", analisis$terminos[i])), data = d)
+        # supuestos: normalidad de los residuos (Shapiro-Wilk) y homogeneidad de varianzas (Levene tipo Brown-Forsythe, por celda)
+        celda  <- if (analisis$solo_wet[i]) interaction(d$site, d$tiempo_f) else interaction(d$site, d$trt, d$tiempo_f)
+        sh_p   <- tryCatch(shapiro.test(residuals(m))$p.value, error = function(e) NA_real_)
+        d$absdev <- abs(d$v - ave(d$v, celda, FUN = median))
+        lev_p  <- tryCatch(summary(aov(absdev ~ celda, data = d))[[1]][["Pr(>F)"]][1], error = function(e) NA_real_)
+        lista_diag[[length(lista_diag) + 1]] <- tibble(conjunto = cj, variable = analisis$variable[i], n = nrow(d),
+            Shapiro_p_residuos = sh_p, Levene_p = lev_p,
+            veredicto = ifelse(isTRUE(sh_p < 0.05) | isTRUE(lev_p < 0.05), "NO se cumplen: usar ANOVA sobre rangos", "se cumplen: ANOVA normal valido"))
+        lista_aov[[length(lista_aov) + 1]] <- tabla_aov(m, "ANOVA", cj, analisis$variable[i])
+        m_r <- aov(as.formula(paste("rank(v) ~", analisis$terminos[i])), data = d)       # alternativa sin supuestos de normalidad
+        lista_aov[[length(lista_aov) + 1]] <- tabla_aov(m_r, "ANOVA sobre rangos", cj, analisis$variable[i])
+        pares_sitio <- d %>% group_by(trt, tiempo) %>% group_modify(~ {
+            va <- .x$v[.x$site == "A"]; vb <- .x$v[.x$site == "B"]
+            tibble(comparacion = "A vs B", media_1 = mean(va), media_2 = mean(vb), n_1 = length(va), n_2 = length(vb), p = p_welch(va, vb))
+        }) %>% ungroup() %>% mutate(grupo = as.character(trt)) %>% select(-trt)
+        pares <- pares_sitio
+        if (!analisis$solo_wet[i]) {
+            pares_trt <- d %>% group_by(site, tiempo) %>% group_modify(~ {
+                vd <- .x$v[.x$trt == "Dry"]; vw <- .x$v[.x$trt == "Wet"]
+                tibble(comparacion = "Dry vs Wet", media_1 = mean(vd), media_2 = mean(vw), n_1 = length(vd), n_2 = length(vw), p = p_welch(vd, vw))
+            }) %>% ungroup() %>% mutate(grupo = paste("sitio", site)) %>% select(-site)
+            pares <- bind_rows(pares_sitio, pares_trt)
+        }
+        lista_par[[length(lista_par) + 1]] <- pares %>%
+            mutate(conjunto = cj, variable = analisis$variable[i], p_Holm = p.adjust(p, method = "holm")) %>%
+            select(conjunto, variable, comparacion, grupo, tiempo, media_1, media_2, n_1, n_2, p, p_Holm)
+    }
+}
+est_aov <- bind_rows(lista_aov); est_par <- bind_rows(lista_par); est_diag <- bind_rows(lista_diag)
+cat("\n--- SUPUESTOS DEL ANOVA (p < 0.05 = el supuesto NO se cumple) ---\n")
+imprimir(est_diag %>% mutate(across(c(Shapiro_p_residuos, Levene_p), ~ signif(.x, 3))))
+write.csv2(est_diag, file.path(carpeta_sal, paste0(prefijo, "_estadistica_supuestos.csv")), row.names = FALSE)
+cat("\n--- ESTADISTICA: ANOVA (p < 0.05 = efecto detectable) ---\n")
+write.csv2(est_aov, file.path(carpeta_sal, paste0(prefijo, "_estadistica_anova.csv")), row.names = FALSE)
+write.csv2(est_par, file.path(carpeta_sal, paste0(prefijo, "_estadistica_pares.csv")), row.names = FALSE)
+imprimir(est_aov %>% mutate(across(c(F_valor, p), ~ signif(.x, 3))))
+cat("\n--- ESTADISTICA: comparaciones por pares (p_Holm = p corregido por el numero de comparaciones) ---\n")
+imprimir(est_par %>% mutate(across(c(media_1, media_2, p, p_Holm), ~ signif(.x, 3))))
+write.csv2(est_aov, file.path(carpeta_sal, paste0(prefijo, "_estadistica_anova.csv")), row.names = FALSE)
+write.csv2(est_par, file.path(carpeta_sal, paste0(prefijo, "_estadistica_pares.csv")), row.names = FALSE)
+
+# --- 5b) QUE TIEMPOS SE DIFERENCIAN ENTRE SI (Tukey) dentro de cada sitio (y tratamiento en el solido) ---------------------------
+#     "t3 - t2" = promedio de t3 menos promedio de t2. p_Tukey < 0.05 = esos dos tiempos son distintos.
+lista_tuk <- list()
+for (i in seq_len(nrow(analisis))) {
+    d <- b %>% filter(variable == analisis$variable[i], tiempo >= analisis$desde[i])
+    if (analisis$solo_wet[i]) d <- d %>% filter(trt == "Wet")
+    d <- d %>% mutate(tiempo_f = factor(tiempo))
+    for (g in split(d, list(d$site, d$trt), drop = TRUE)) {
+        if (length(unique(g$tiempo_f)) < 2) next
+        tk <- tryCatch(TukeyHSD(aov(v ~ tiempo_f, data = g))$tiempo_f, error = function(e) NULL)
+        if (is.null(tk)) next
+        tk <- as.data.frame(tk); tk$comparacion <- gsub("(\\d+)-(\\d+)", "t\\1 - t\\2", rownames(tk))
+        lista_tuk[[length(lista_tuk) + 1]] <- tk %>%
+            transmute(variable = analisis$variable[i], sitio = as.character(g$site[1]), tratamiento = as.character(g$trt[1]),
+                      comparacion, diferencia = diff, IC_inf = lwr, IC_sup = upr, p_Tukey = `p adj`,
+                      significativo = ifelse(`p adj` < 0.05, "*", ""))
+    }
+}
+est_tuk <- bind_rows(lista_tuk)
+write.csv2(est_tuk, file.path(carpeta_sal, paste0(prefijo, "_estadistica_tiempos_Tukey.csv")), row.names = FALSE)
+cat("\n--- QUE TIEMPOS SE DIFERENCIAN (Tukey, dentro de cada sitio; * = p < 0.05) ---\n")
+imprimir(est_tuk %>% mutate(across(c(diferencia, IC_inf, IC_sup, p_Tukey), ~ signif(.x, 3))))
+
+# ======================================================================================================================
+# 6) Ca DEL AGUA SOBRENADANTE (OL) FRENTE AL AGUA INTERSTICIAL (PW), botellas initial, solo Wet
+#    Se compara en concentracion (mM) si existen las columnas Ca_OL_mM y Ca_PW_mM; si no, en mmol por compartimento.
+#    Cada botella aporta un OL y un PW, asi que la prueba es pareada (t pareada, p corregido con Holm).
+# ======================================================================================================================
+col_OL <- grep("^Ca_OL_mM$", names(pl), value = TRUE); col_PW <- grep("^Ca_PW_mM$", names(pl), value = TRUE)
+unidad_op <- "mM"
+if (length(col_OL) == 0 || length(col_PW) == 0) {
+    col_OL <- grep("^Ca_fin_OL_mmol$", names(pl), value = TRUE); col_PW <- grep("^Ca_fin_PW_mmol$", names(pl), value = TRUE)
+    unidad_op <- "mmol por compartimento"
+}
+if (length(col_OL) == 0 || length(col_PW) == 0) {
+    cat("\nNo encontre las columnas de Ca en OL y PW. Columnas con 'OL' o 'PW' en el nombre:\n")
+    print(grep("OL|PW", names(pl), value = TRUE))
+} else {
+    cat("\nComparacion OL vs PW usando las columnas: ", col_OL[1], " y ", col_PW[1], " (", unidad_op, ")\n", sep = "")
+    op <- pl %>% transmute(sample_id,
+                           tiempo = as.integer(gsub("\\D", "", extraction_time)), stage = tolower(stage),
+                           trt = factor(treatment, levels = c("Dry", "Wet")), site = factor(site, levels = c("A", "B")),
+                           OL = num(.data[[col_OL[1]]]), PW = num(.data[[col_PW[1]]])) %>%
+        filter(stage == "initial", trt == "Wet", !is.na(OL), !is.na(PW), !is.na(site), !is.na(tiempo), !sample_id %in% excluir_ids)
+    tab_op <- op %>% group_by(site, tiempo) %>% summarise(n = n(), OL_media = mean(OL), OL_SD = sd(OL), PW_media = mean(PW), PW_SD = sd(PW),
+                                                          dif_PW_menos_OL = mean(PW - OL),
+                                                          p = tryCatch(t.test(PW, OL, paired = TRUE)$p.value, error = function(e) NA_real_),
+                                                          .groups = "drop") %>%
+        mutate(p_Holm = p.adjust(p, method = "holm"))
+    cat("\n--- Ca en OL vs PW (promedio y SD de las botellas initial, Wet) ---\n")
+    imprimir(tab_op %>% mutate(across(where(is.numeric), ~ signif(.x, 3))))
+    write.csv2(tab_op, file.path(carpeta_sal, paste0(prefijo, "_OL_vs_PW.csv")), row.names = FALSE)
+    larga <- op %>% pivot_longer(c(OL, PW), names_to = "compartimento", values_to = "v") %>%
+        group_by(site, tiempo, compartimento) %>% summarise(media = mean(v), desv = sd(v), .groups = "drop") %>%
+        mutate(compartimento = factor(compartimento, levels = c("OL", "PW"), labels = c("Overlying water (OL)", "Porewater (PW)")))
+    p_op <- ggplot(larga, aes(tiempo, media, colour = site, shape = compartimento, linetype = compartimento, group = interaction(site, compartimento))) +
+        geom_line(position = dod, linewidth = 0.7) +
+        geom_errorbar(aes(ymin = media - desv, ymax = media + desv), width = 0.12, position = dod, linewidth = 0.5, linetype = "solid") +
+        geom_point(position = dod, size = 3) +
+        scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4)) +
+        scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
+        scale_shape_manual(values = c(16, 17), name = NULL) + scale_linetype_manual(values = c("solid", "dashed"), name = NULL) +
+        labs(x = "Sampling time", y = paste0("Calcium (", unidad_op, ")"),
+             title = "Calcium in the overlying water (OL) and in the porewater (PW)",
+             subtitle = "Dot = mean of the initial bottles (Wet); bars = standard deviation (SD) among those bottles.",
+             caption = paste0("Initial bottles only, Wet treatment. n = 4 bottles per point (see T5_Ca_OL_vs_PW.csv).")) + tema
+    print(p_op)
+    ggsave(file.path(carpeta_sal, paste0(prefijo, "_fig_OL_vs_PW.png")), p_op, width = 9, height = 5, dpi = 300)
+}
+
 cat("\nListo. Archivos en: ", carpeta_sal, "\n", sep = "")
