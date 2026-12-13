@@ -1,16 +1,16 @@
 # ======================================================================================================================
-#  TEMA 1. TASA DE 24 h: DIC (agua) y CO2 (headspace)  -- solo botellas FINAL
+#  TEMA 1. TASA DE 24 h: DIC (agua) y CO2 (headspace) -- botellas FINAL
 #  Script NUEVO e independiente. Colores: negro = sitio A, celeste = sitio B. Un panel para Dry y otro para Wet.
 #  SIN pruebas estadisticas.  Lineas de promedios, barras = +-1 SD.
 #
-#  COMO SE CALCULA (cada botella FINAL estuvo cerrada 24 h = 1 dia, asi que "por 24 h" = "por dia"):
+#  COMO SE CALCULA:
 #    DIC  = DIC de la botella final (agua OL + PW, mmol)  MENOS  promedio del DIC de las 4 botellas INITIAL del mismo grupo y tiempo.
 #    CO2  = CO2 del headspace de la botella final (umol)  MENOS  promedio del headspace de las 4 INITIAL (= aire del laboratorio, el blanco).
-#    Estos valores por botella ya vienen calculados en la planilla (columnas DIC_24h_mmoldia-1 y C_neto_CO2_umol).
-#    El script solo hace, por grupo (sitio x tratamiento) y tiempo: n, promedio, SD y error estandar de esas botellas.
-#  El DIC se mira solo en Wet (solo_wet = TRUE en la tabla vars): Dry no tiene agua despues de t0.
+#    Cada botella FINAL estuvo cerrada 24 h = 1 dia, asi que "por 24 h" = "por dia". Columnas de la planilla: DIC_24h_mmoldia-1 y C_neto_CO2_umol.
+#    El script solo hace, por grupo (sitio x tratamiento) y tiempo: n, promedio, SD y error estandar de los valores por botella de la planilla.
+#  El DIC se mira solo en Wet (solo_wet = TRUE): Dry no tiene agua despues de t0.
 #  SALIDAS (carpeta_sal): T1_tasas_resumen_compacto.csv (tabla para la presentacion: columnas tema, tipo, variable, unidad, tiempo,
-#     promedio, SD y n por grupo, semana), T1_tasas_tabla.csv, T1_tasas_por_botella.csv, T1_tasas_t0_error.csv, una figura por variable.
+#     promedio, SD y n por grupo, semana), T1_tasas_tabla.csv, T1_tasas_por_botella.csv, T1_tasas_t0_error.csv, una figura por grupo de variables.
 # ======================================================================================================================
 library(tidyverse)
 
@@ -19,18 +19,17 @@ carpeta_out  <- "C:/Experimentcalcite/resultados"
 codificacion <- "UTF-8"
 prefijo      <- "T1_tasas"
 tema_id      <- "T1"                                   # etiqueta de la tabla (primera columna del resumen)
-tipo         <- "24 h"                                     # "24 h" (botellas final) o "largo plazo" (botellas initial)
 dias         <- c(0, 14, 28, 56, 77)                     # dias de t0..t4
 sem          <- dias / 7                                 # semanas desde t0 (0, 2, 4, 8, 11): lo que se escribe en los ejes
 excluir_ids  <- character(0)                              # p.ej. c("t4I-AW1") para quitar botellas raras
 mostrar_botellas <- FALSE                                 # TRUE = dibuja ademas cada botella como punto pequeno y palido
-col_site     <- c(A = "#1A1A1A", B = "#4FC3F7")
-etiq_site    <- c(A = "A (Low OM)", B = "B (High OM)")
+col_site     <- c(A = "#1A1A1A", B = "#8DB3C9")   # negro y celeste grisaceo pastel
+etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
 
 vars <- tribble(
-    ~col,                ~etiqueta, ~ylab,                                              ~titulo,                                                                            ~corto, ~unidad,       ~dec, ~solo_wet,
-    "DIC_24h_mmoldia-1", "DIC",     "DIC final - inicial en 24 h (mmol por dia)",       "DIC acumulado en 24 h (final - inicial) en cada tiempo, 11 semanas de incubacion", "DIC",   "mmol/dia",    4,    TRUE,
-    "C_neto_CO2_umol",   "CO2",     "CO2 del headspace en 24 h (\u00b5mol por dia)",     "CO2 acumulado en 24 h en cada tiempo, 11 semanas de incubacion",                   "CO2",   "umol/dia",    2,    FALSE
+    ~col, ~etiqueta, ~ylab, ~titulo, ~fig, ~unidad, ~dec, ~solo_wet, ~stage, ~en_fig,
+    "DIC_24h_mmoldia-1", "DIC", "DIC produced in 24 h (mmol per day)", "Dissolved inorganic carbon (DIC) produced in 24 h at each sampling time", "DIC", "mmol/dia", 4, TRUE, "final", TRUE,
+    "C_neto_CO2_umol", "CO2", "CO2 released to the headspace in 24 h (\u00b5mol per day)", "CO2 released to the headspace in 24 h at each sampling time", "CO2", "umol/dia", 2, FALSE, "final", TRUE
 )
 
 carpeta_sal <- file.path(carpeta_out, prefijo)
@@ -59,11 +58,11 @@ b <- map_dfr(seq_len(nrow(vars)), function(i) {
                      site     = factor(site, levels = c("A", "B")),
                      variable = vars$etiqueta[i],
                      v        = num(.data[[col]])) %>%
-        filter(stage == "final")
+        filter(stage == vars$stage[i])
 }) %>%
     filter(!is.na(site), !is.na(trt), !is.na(tiempo), !is.na(v), !sample_id %in% excluir_ids) %>%
     mutate(dia = dias[tiempo + 1])
-if (nrow(b) == 0) stop("Ninguna botella final con numero en esas columnas. Revisa el CSV.")
+if (nrow(b) == 0) stop("Ninguna botella con numero en esas columnas. Revisa el CSV.")
 b_todo <- b                                               # copia con Dry + Wet (para el error experimental de t0)
 b <- b %>% left_join(select(vars, etiqueta, solo_wet), by = c("variable" = "etiqueta")) %>%
     filter(!(solo_wet & trt == "Dry")) %>% select(-solo_wet)   # variables con solo_wet = TRUE se miran solo en Wet
@@ -72,24 +71,25 @@ write.csv2(b, file.path(carpeta_sal, paste0(prefijo, "_por_botella.csv")), row.n
 # --- 3) tabla: n, promedio, SD y error estandar por grupo y tiempo ------------------------------------------------------------
 res <- b %>% group_by(variable, trt, site, tiempo, dia) %>%
     summarise(n = n(), media = mean(v), desv = sd(v), err_est = sd(v) / sqrt(n()), .groups = "drop")
-cat("\n--- Tasa de 24 h: n, promedio y SD por grupo y tiempo ---\n")
+cat("\n--- n, promedio y SD por grupo y tiempo ---\n")
 print(res %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf, width = Inf)
 write.csv2(res, file.path(carpeta_sal, paste0(prefijo, "_tabla.csv")), row.names = FALSE)
 
 # --- 3c) TABLA COMPACTA para la presentacion (mismos encabezados en todos los temas: se pueden apilar en una sola pestana) -------
 grupos <- c("AD", "AW", "BD", "BW")                       # A/B = sedimento, D/W = Dry/Wet
 compacto <- res %>%
-    left_join(select(vars, etiqueta, unidad, dec), by = c("variable" = "etiqueta")) %>%
+    left_join(select(vars, etiqueta, unidad, dec, stage), by = c("variable" = "etiqueta")) %>%
     mutate(grupo = paste0(site, ifelse(trt == "Dry", "D", "W")), semana = round(dia / 7, 1),
            media = round(media, dec), desv = round(desv, dec)) %>%
-    select(variable, unidad, tiempo, semana, grupo, media, desv, n) %>%
+    select(variable, unidad, stage, tiempo, semana, grupo, media, desv, n) %>%
     pivot_wider(names_from = grupo, values_from = c(media, desv, n), names_glue = "{grupo}_{.value}") %>%
     rename_with(~ sub("_desv$", "_SD", .x)) %>%
-    mutate(variable = factor(variable, levels = vars$etiqueta), tema = tema_id, tipo = tipo) %>%
+    mutate(variable = factor(variable, levels = vars$etiqueta), tema = tema_id, tipo = ifelse(stage == "final", "24 h", "largo plazo")) %>%
     arrange(variable, tiempo) %>%
-    mutate(variable = as.character(variable)) %>%
-    select(tema, tipo, variable, unidad, tiempo,
-           AD_media, AD_SD, AW_media, AW_SD, BD_media, BD_SD, BW_media, BW_SD, AD_n, AW_n, BD_n, BW_n, semana)
+    mutate(variable = as.character(variable))
+cols_grupo <- c("AD_media", "AD_SD", "AW_media", "AW_SD", "BD_media", "BD_SD", "BW_media", "BW_SD", "AD_n", "AW_n", "BD_n", "BW_n")
+for (cc in setdiff(cols_grupo, names(compacto))) compacto[[cc]] <- NA_real_   # grupos sin datos (p.ej. Dry cuando solo_wet = TRUE) quedan vacios
+compacto <- compacto %>% select(tema, tipo, variable, unidad, tiempo, all_of(cols_grupo), semana)
 cat("\n--- TABLA COMPACTA: promedio, SD y n por tiempo y grupo (A/B = sedimento, D/W = Dry/Wet) ---\n")
 print(compacto, n = Inf, width = Inf)
 write.csv2(compacto, file.path(carpeta_sal, paste0(prefijo, "_resumen_compacto.csv")), row.names = FALSE)
@@ -100,37 +100,42 @@ cat("\n--- t0 con Dry + Wet juntas, por sitio (variacion entre botellas = error 
 print(t0e %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf, width = Inf)
 write.csv2(t0e, file.path(carpeta_sal, paste0(prefijo, "_t0_error.csv")), row.names = FALSE)
 
-# --- 4) figuras: una por variable, un panel para Dry y otro para Wet ------------------------------------------------------------
+# --- 4) figuras: un panel para Dry y otro para Wet (si hay varias variables en la figura, una fila por variable) ------------------------------------------------------------
 tema <- theme_minimal(base_size = 12) +
     theme(panel.grid.minor = element_blank(), legend.position = "bottom", plot.title = element_text(face = "bold", size = 12),
           strip.text = element_text(face = "bold", size = 12))
 dod <- position_dodge(width = 0.25)
 
-grafica <- function(i) {
-    nom <- vars$etiqueta[i]
-    d   <- res %>% filter(variable == nom)
-    dd  <- b %>% filter(variable == nom)
+grafica <- function(g) {
+    ii  <- which(vars$fig == g & vars$en_fig)
+    nom <- vars$etiqueta[ii]
+    d   <- res %>% filter(variable %in% nom)
+    dd  <- b %>% filter(variable %in% nom)
     n_max <- max(d$n)
-    exc   <- d %>% filter(n != n_max) %>% mutate(txt = paste0(trt, " ", site, " t", tiempo, ": n = ", n))
-    cap   <- paste0("Solo botellas final. n = ", n_max, " botellas por punto",
-                    if (nrow(exc) > 0) paste0(" (excepto ", paste(exc$txt, collapse = "; "), ")") else "", ".")
+    exc   <- d %>% filter(n != n_max) %>% mutate(txt = paste0(variable, " ", trt, " ", site, " t", tiempo, ": n = ", n))
+    cap   <- paste0("Final bottles only (closed for 24 h). n = ", n_max, " bottles per point",
+                    if (nrow(exc) > 0) paste0(" (except ", paste(exc$txt, collapse = "; "), ")") else "", ".")
+    etq   <- paste0(nom, " (", vars$unidad[ii], ")")
+    d     <- d  %>% mutate(variable = factor(variable, levels = nom, labels = etq))
+    dd    <- dd %>% mutate(variable = factor(variable, levels = nom, labels = etq))
+    una   <- length(ii) == 1
     capa_botellas <- if (mostrar_botellas) list(geom_point(data = dd, aes(y = v), position = dod, size = 1.3, alpha = 0.3)) else NULL
-    ggplot(d, aes(tiempo, media, colour = site, group = site)) +
+    p <- ggplot(d, aes(tiempo, media, colour = site, group = site)) +
         geom_hline(yintercept = 0, linetype = "dotted", colour = "grey55", linewidth = 0.4) +
         capa_botellas +
         geom_line(position = dod, linewidth = 0.7) +
         geom_errorbar(aes(ymin = media - desv, ymax = media + desv), width = 0.12, position = dod, linewidth = 0.5) +
         geom_point(position = dod, size = 3) +
-        facet_wrap(~ trt, nrow = 1) +
-        scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4, "\n(semana ", sem, ")")) +
-        scale_colour_manual(values = col_site, labels = etiq_site, name = "Sitio") +
-        labs(x = NULL, y = vars$ylab[i], title = vars$titulo[i],
-             subtitle = "Punto = promedio de las botellas; barra = +-1 SD. Izquierda = Dry, derecha = Wet.",
-             caption = cap) + tema
+        (if (una) facet_wrap(~ trt, nrow = 1) else facet_grid(variable ~ trt, scales = "free_y")) +
+        scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4)) +
+        scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
+        labs(x = "Sampling time", y = if (una) vars$ylab[ii] else "value", title = vars$titulo[ii[1]],
+             subtitle = "Dot = mean of the bottles of each group; bars = standard deviation (SD) among those bottles.", caption = cap) + tema
+    list(p = p, alto = if (una) 5 else 3.2 * length(ii) + 1)
 }
-for (i in seq_len(nrow(vars))) {
-    p <- grafica(i)
-    print(p)
-    ggsave(file.path(carpeta_sal, paste0(prefijo, "_fig_", vars$corto[i], ".png")), p, width = 10, height = 5, dpi = 300)
+for (g in unique(vars$fig[vars$en_fig])) {
+    r <- grafica(g)
+    print(r$p)
+    ggsave(file.path(carpeta_sal, paste0(prefijo, "_fig_", g, ".png")), r$p, width = 9, height = r$alto, dpi = 300)
 }
 cat("\nListo. Archivos en: ", carpeta_sal, "\n", sep = "")
