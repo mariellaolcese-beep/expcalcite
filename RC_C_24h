@@ -28,8 +28,8 @@ etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
 
 vars <- tribble(
     ~col, ~etiqueta, ~ylab, ~titulo, ~fig, ~unidad, ~dec, ~solo_wet, ~stage, ~en_fig,
-    "DIC_24h_mmoldia-1", "DIC", "DIC produced in 24 h (mmol per day)", "Dissolved inorganic carbon (DIC) produced in 24 h at each sampling time", "DIC", "mmol/dia", 4, TRUE, "final", TRUE,
-    "C_neto_CO2_umol", "CO2", "CO2 released to the headspace in 24 h (\u00b5mol per day)", "CO2 released to the headspace in 24 h at each sampling time", "CO2", "umol/dia", 2, FALSE, "final", TRUE
+    "DIC_24h_mmoldia-1", "DIC", "DIC produced in 24 h (mmol DIC per bottle per day)", "Dissolved inorganic carbon (DIC) produced in 24 h at each sampling time", "DIC", "mmol/dia", 4, TRUE, "final", TRUE,
+    "C_neto_CO2_umol", "CO2", "CO2 released to the headspace in 24 h (\u00b5mol CO2 per bottle per day)", "CO2 released to the headspace in 24 h at each sampling time", "CO2", "umol/dia", 2, FALSE, "final", TRUE
 )
 
 carpeta_sal <- file.path(carpeta_out, prefijo)
