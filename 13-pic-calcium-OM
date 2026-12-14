@@ -1,0 +1,123 @@
+# ======================================================================================================================
+#  TEMA 10. 13PIC del sedimento (datos de Raul incluidos en el script) + MATERIA ORGANICA (OM) + CALCIMETRIA de la planilla
+#  Script NUEVO. Colores: A negro (#1A1A1A), B celeste grisaceo (#8DB3C9). Figuras en ingles.
+#
+#  QUE HACE:
+#   1) 13PIC: los 24 valores (codigo, masa, d13C) estan escritos abajo. Se unen a la planilla por code_lab para saber sitio, tratamiento y tiempo.
+#      Figura: puntos individuales + promedio (n = 2 por grupo y tiempo) y tabla n / promedio / minimo / maximo.
+#   2) OM y calcimetria: se leen de la planilla (OM content %, %CaCO3_calcimetry, %CaCO3_Ca_sed). Valores imposibles se marcan y se ignoran
+#      (se imprimen para que los revises en la planilla). Figuras por tiempo y tratamiento; A vs B con Welch en las botellas de t0.
+#  SALIDAS (carpeta_out): T10_13PIC_tabla.csv, T10_OM_calcimetria_tabla.csv, T10_valores_dudosos.csv, T10_A_vs_B_t0.csv, figuras .png
+# ======================================================================================================================
+library(tidyverse)
+
+archivo      <- "C:/Experimentcalcite/data/planilla_total.csv"
+carpeta_out  <- "C:/Experimentcalcite/resultados"
+codificacion <- "UTF-8"
+col_site     <- c(A = "#1A1A1A", B = "#8DB3C9")
+etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
+dir.create(carpeta_out, showWarnings = FALSE, recursive = TRUE)
+
+# --- 0) leer la planilla ----------------------------------------------------------------------------------------------------
+num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", as.character(x))))
+lineas <- readLines(archivo, n = 20, warn = FALSE, encoding = codificacion)
+fila_header <- grep("sample_id", lineas)[1]
+sep <- if (grepl(";", lineas[fila_header])) ";" else if (grepl("\t", lineas[fila_header])) "\t" else ","
+pl <- read_delim(archivo, delim = sep, skip = fila_header - 1, col_types = cols(.default = col_character()),
+                 locale = locale(encoding = codificacion), na = c("", "NA"), show_col_types = FALSE)
+pl <- pl[, !grepl("^\\.\\.\\.[0-9]+$", names(pl))]
+pl <- pl %>% mutate(code   = as.integer(num(code_lab)),
+                    tiempo = as.integer(gsub("\\D", "", extraction_time)),
+                    stage  = tolower(stage),
+                    trt    = factor(treatment, levels = c("Dry", "Wet")),
+                    site   = factor(site, levels = c("A", "B")))
+
+tema <- theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(), legend.position = "bottom", plot.title = element_text(face = "bold", size = 12))
+eje_t <- scale_x_discrete(labels = function(x) paste0("t", x))
+
+# =====================================================================================================================
+# PARTE 1. 13PIC
+# =====================================================================================================================
+pic <- tribble(
+    ~code, ~masa, ~d13C_PIC,
+    1, 14, 359.9,   4, 11.9, 387.8,   9, 10.9, 335.6,  12, 10, 299.0,  33, 10.8, 354.0,  36, 11.5, 325.8,
+    49, 10.6, 393.0,  52, 11.8, 300.6,  57, 12, 329.2,  60, 13.7, 342.4,  81, 10, 320.7,  84, 16.4, 297.0,
+    97, 12.9, 200.3, 100, 12, 330.4, 105, 14.9, 225.4, 108, 11, 311.3, 130, 14.4, 359.4, 133, 11, 365.7,
+    145, 10.9, 269.8, 148, 10.8, 191.1, 153, 12.9, 363.3, 156, 11.8, 312.4, 177, 12, 424.1, 180, 16.3, 389.1)
+pic <- pic %>% left_join(pl %>% select(code, sample_id, tiempo, stage, trt, site), by = "code")
+if (any(is.na(pic$sample_id))) warning("Codigos de 13PIC que no estan en la planilla: ", paste(pic$code[is.na(pic$sample_id)], collapse = ", "))
+cat("\n--- 13PIC: a que botella corresponde cada codigo (revisa B Dry t4: 130 y 133) ---\n")
+print(pic %>% select(code, sample_id, stage, d13C_PIC), n = Inf)
+
+pic_tab <- pic %>% group_by(site, trt, tiempo) %>%
+    summarise(n = n(), media = mean(d13C_PIC), minimo = min(d13C_PIC), maximo = max(d13C_PIC), .groups = "drop")
+cat("\n--- 13PIC por grupo y tiempo (n = 2) ---\n")
+print(pic_tab %>% mutate(across(where(is.numeric), ~ round(.x, 1))), n = Inf)
+write.csv2(pic_tab, file.path(carpeta_out, "T10_13PIC_tabla.csv"), row.names = FALSE)
+
+pic <- pic %>% mutate(tf = factor(tiempo)); pic_tab <- pic_tab %>% mutate(tf = factor(tiempo))
+g1 <- ggplot(pic, aes(tf, d13C_PIC, colour = site)) +
+    geom_point(position = position_dodge(width = 0.5), alpha = 0.5, size = 2) +
+    geom_line(data = pic_tab, aes(y = media, group = site), position = position_dodge(width = 0.5)) +
+    geom_point(data = pic_tab, aes(y = media), shape = 15, size = 3.5, position = position_dodge(width = 0.5)) +
+    facet_wrap(~trt) + eje_t +
+    scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
+    labs(title = "13C-PIC of the sediment: individual samples (dots) and means (squares)",
+         x = "Sampling time", y = "\u03b413C of sediment carbonate (\u2030)",
+         caption = "n = 2 samples per group and time; only t0, t1 and t4 were measured.") + tema
+ggsave(file.path(carpeta_out, "T10_13PIC.png"), g1, width = 9, height = 5, dpi = 200); print(g1)
+
+# =====================================================================================================================
+# PARTE 2. OM y calcimetria de la planilla
+# =====================================================================================================================
+vars <- tribble(
+    ~patron,               ~etiqueta,                                  ~lo, ~hi,
+    "OM content",          "Organic matter (%)",                        0,   30,
+    "%CaCO3_calcimetry",   "CaCO3 by calcimetry (%)",                  15,   60,
+    "%CaCO3_Ca_sed",       "CaCO3 estimated from sediment Ca (%)",      3,   15)
+buscar <- function(p) { j <- grep(p, names(pl), fixed = TRUE)[1]; if (is.na(j)) stop("No encuentro la columna: ", p); names(pl)[j] }
+om <- map_dfr(seq_len(nrow(vars)), function(i) {
+    col <- buscar(vars$patron[i])
+    pl %>% transmute(code, sample_id, tiempo, stage, trt, site, variable = vars$etiqueta[i], v = num(.data[[col]]),
+                     lo = vars$lo[i], hi = vars$hi[i])
+}) %>% filter(!is.na(v), !is.na(site), !is.na(trt), !is.na(tiempo))
+dudosos <- om %>% filter(v < lo | v > hi)
+cat("\n--- valores fuera de rango razonable (se ignoran; revisa la planilla) ---\n")
+print(dudosos %>% select(code, sample_id, variable, v, lo, hi), n = Inf)
+write.csv2(dudosos, file.path(carpeta_out, "T10_valores_dudosos.csv"), row.names = FALSE)
+om <- om %>% filter(v >= lo, v <= hi)
+
+om_tab <- om %>% group_by(variable, site, trt, tiempo) %>%
+    summarise(n = n(), media = mean(v), SD = sd(v), .groups = "drop")
+cat("\n--- OM y calcimetria: n, promedio y SD por grupo y tiempo ---\n")
+print(om_tab %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf)
+write.csv2(om_tab, file.path(carpeta_out, "T10_OM_calcimetria_tabla.csv"), row.names = FALSE)
+
+cat("\n--- Promedio y SD por sitio (todas las botellas) ---\n")
+print(om %>% group_by(variable, site) %>% summarise(n = n(), media = mean(v), SD = sd(v), mediana = median(v), .groups = "drop") %>%
+          mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf)
+
+# A vs B en las botellas de t0 (antes de que el tratamiento actue): Welch
+ab <- om %>% filter(tiempo == 0) %>% group_by(variable) %>%
+    group_modify(~ { x <- .x$v[.x$site == "A"]; y <- .x$v[.x$site == "B"]
+                     tt <- t.test(x, y)
+                     tibble(n_A = length(x), n_B = length(y), media_A = mean(x), media_B = mean(y), p_Welch = tt$p.value) }) %>% ungroup()
+cat("\n--- A vs B en las botellas de t0 (Welch) ---\n")
+print(ab %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf)
+write.csv2(ab, file.path(carpeta_out, "T10_A_vs_B_t0.csv"), row.names = FALSE)
+
+# figuras: una por variable
+om <- om %>% mutate(tf = factor(tiempo)); om_tab <- om_tab %>% mutate(tf = factor(tiempo))
+for (nm in unique(om$variable)) {
+    g <- ggplot(filter(om, variable == nm), aes(tf, v, colour = site)) +
+        geom_point(position = position_dodge(width = 0.6), alpha = 0.35, size = 1.5) +
+        geom_line(data = filter(om_tab, variable == nm), aes(y = media, group = site), position = position_dodge(width = 0.6)) +
+        geom_errorbar(data = filter(om_tab, variable == nm), aes(y = media, ymin = media - SD, ymax = media + SD), width = 0, position = position_dodge(width = 0.6)) +
+        geom_point(data = filter(om_tab, variable == nm), aes(y = media), shape = 15, size = 3, position = position_dodge(width = 0.6)) +
+        facet_wrap(~trt) + eje_t +
+        scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
+        labs(title = nm, subtitle = "Dots = bottles; squares = mean; bars = SD among bottles", x = "Sampling time", y = nm) + tema
+    nombre <- paste0("T10_", gsub("[^A-Za-z0-9]+", "_", nm), ".png")
+    ggsave(file.path(carpeta_out, nombre), g, width = 9, height = 5, dpi = 200); print(g)
+}
