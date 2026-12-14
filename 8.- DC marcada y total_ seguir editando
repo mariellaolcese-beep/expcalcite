@@ -143,7 +143,7 @@ p0
 
 # Calcita TOTAL disuelta (el otro metodo) por compartimento: OL, PW
 # Calcita TOTAL disuelta (marcada + nativa), "mi metodo", solo parte LIQUIDA: OL, PW y total liquido (OL + PW)
-# Mismo exceso de 13C que el metodo del tutor, pero dividido por la F de la calcita TOTAL (trazador + nativa):
+# Mismo exceso de 13C que el metodo, pero dividido por la F de la calcita TOTAL (trazador + nativa):
 #   xs = 13C - C * F_fondo        (F_fondo = Viladrau; no se resta Viladrau ni se usa ninguna respiracion)
 #   D  = xs / (F_calc - F_fondo)
 # D sale en µmol de CaCO3 total (marcada + nativa) disueltos en 24 h, POR BOTELLA.
