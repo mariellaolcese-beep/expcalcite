@@ -1,0 +1,178 @@
+# ======================================================================================================================
+#  TEMA 13. DISOLUCION DE CALCITA EN 24 h (OL, PW, total liquido y valor de la planilla) -- reemplaza a T6 y a los dos scripts viejos
+#  Script NUEVO. Colores: A negro (#1A1A1A), B celeste grisaceo (#8DB3C9). Figuras en ingles.
+#  LEE LA PLANILLA SOLO (no necesita `pl` ni `num` en memoria).
+#
+#  DOS METODOS (los dos con el mismo exceso de 13C):
+#    exceso de 13C   xs = 13C - C x F_fondo                         (umol; C y 13C medidos en la botella)
+#    CALCITA MARCADA   D = xs / (F_marcaje - F_fondo)               umol de calcita marcada disuelta
+#    CALCITA TOTAL     D = xs / (F_calc - F_fondo)                  umol de CaCO3 total (marcada + nativa), suponiendo que se disuelve
+#                                                                   con la composicion de la mezcla (F_calc, distinta por sitio)
+#    Total liquido = OL + PW.   Delta de 24 h = D de la botella FINAL - media de D de las botellas INITIAL (mismo sitio, tratamiento y tiempo).
+#  CONSTANTES (todas arriba): F_marcaje = 0.99 (el de tu hoja), F_fondo = Viladrau (d13C = -16.3 permil).
+#  F_calc se calcula aqui con los datos de la mezcla (reactivo, pureza, masa seca, % de calcita nativa, d13C nativo).
+#  TERCER METODO = VALOR DE LA PLANILLA (antes T6): Dissolution_tt = calcita marcada disuelta en 24 h por botella FINAL, a partir del exceso de 13C
+#    del agua MAS el CO2 del headspace (ya neto de las initial). Se da por botella y por g de sedimento seco (Dissolution_tt / Sed_init_dry_g), Dry y Wet.
+#  HEADSPACE: fondo del CO2 = aire del laboratorio (botellas INITIAL de CO2). Se suma como columna "Headspace CO2" y como "Total (water + headspace)".
+#  Las columnas OL, PW y total liquido son solo agua; el valor de la planilla (Dissolution_tt) ya incluye agua + headspace.
+#  ESTADISTICA (exploratoria): cada grupo contra cero (t de una muestra, Holm dentro de cada metodo); Dry vs Wet en t0 (Welch, Holm).
+#  SALIDAS (carpeta_out): T13_disolucion_24h_tabla.csv, T13_disolucion_24h_t0_Dry_vs_Wet.csv, T13_constantes.csv, cuatro figuras (marcada, total, planilla por botella, planilla por g).
+# ======================================================================================================================
+library(tidyverse)
+
+archivo      <- "C:/Experimentcalcite/data/planilla_total.csv"
+carpeta_out  <- "C:/Experimentcalcite/resultados"
+codificacion <- "UTF-8"
+excluir_ids  <- character(0)
+col_site     <- c(A = "#1A1A1A", B = "#8DB3C9")
+etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
+dir.create(carpeta_out, showWarnings = FALSE, recursive = TRUE)
+
+# --- constantes ---------------------------------------------------------------------------------------------------------------
+R_VPDB    <- 0.0111802
+F_de      <- function(delta) { r <- R_VPDB * (1 + delta / 1000); r / (1 + r) }     # fraccion de 13C a partir de delta
+F_marcaje <- 0.99                                  # enriquecimiento del reactivo (el de la hoja)
+F_fondo   <- F_de(-16.3)                           # Viladrau, d13C = -16,3 permil (= 0.010878)
+# mezcla trazador + calcita nativa por sitio
+masa_reactivo_mg <- c(A = 48, B = 43);  pureza <- 0.998;  M_reactivo <- 101.09           # g/mol del CaCO3 marcado
+masa_seca_g      <- c(A = 17.893, B = 18.778);  frac_nativa <- 0.478;  M_calcita <- 100.09  # g/mol del CaCO3 nativo
+d13C_nativo      <- c(A = -4.97, B = -3.84)
+n_trazador <- masa_reactivo_mg * 1e-3 * pureza / M_reactivo                               # mol
+n_nativa   <- masa_seca_g * frac_nativa / M_calcita                                       # mol
+F_calc     <- (n_trazador * F_marcaje + n_nativa * F_de(d13C_nativo)) / (n_trazador + n_nativa)
+cat("\n--- constantes ---\nF_marcaje =", F_marcaje, " F_fondo =", round(F_fondo, 6), "\nF_calc: A =", round(F_calc["A"], 6), " B =", round(F_calc["B"], 6), "\n")
+write.csv2(tibble(constante = c("F_marcaje", "F_fondo", "F_calc_A", "F_calc_B", "R_VPDB"),
+                  valor = c(F_marcaje, F_fondo, F_calc[["A"]], F_calc[["B"]], R_VPDB)),
+           file.path(carpeta_out, "T13_constantes.csv"), row.names = FALSE)
+
+# --- leer la planilla -----------------------------------------------------------------------------------------------------------
+num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", as.character(x))))
+lineas <- readLines(archivo, n = 20, warn = FALSE, encoding = codificacion)
+fila_header <- grep("sample_id", lineas)[1]
+sep <- if (grepl(";", lineas[fila_header])) ";" else if (grepl("\t", lineas[fila_header])) "\t" else ","
+pl <- read_delim(archivo, delim = sep, skip = fila_header - 1, col_types = cols(.default = col_character()),
+                 locale = locale(encoding = codificacion), na = c("", "NA"), show_col_types = FALSE)
+pl <- pl[, !grepl("^\\.\\.\\.[0-9]+$", names(pl))]
+
+b <- pl %>% transmute(sample_id,
+        tiempo = as.integer(str_extract(extraction_time, "\\d+")),
+        stage  = factor(tolower(stage), levels = c("initial", "final")),
+        trt    = factor(treatment, levels = c("Dry", "Wet")),
+        site   = factor(site, levels = c("A", "B")),
+        Sed_dry_g = num(Sed_init_dry_g),
+        C_OL = num(DIC_OL_bottle_mmol) * 1000, C13_OL = num(`13DIC_OL_bottle_umol`),      # umol por botella
+        C_PW = num(DIC_PW_bottle_mmol) * 1000, C13_PW = num(`13DIC_PW_bottle_umol`)) %>%
+    filter(!is.na(site), !is.na(trt), !is.na(tiempo), !is.na(stage), !sample_id %in% excluir_ids) %>%
+    # un 0 o negativo en C o 13C = "no medido" (celda vacia convertida en 0): se trata como NA
+    mutate(across(c(C_OL, C13_OL, C_PW, C13_PW), ~ ifelse(.x <= 0, NA_real_, .x)))
+
+# --- D por botella y compartimento, con los dos metodos ---------------------------------------------------------------------------
+Fc <- F_calc[as.character(b$site)]
+b <- b %>% mutate(xs_OL = C13_OL - C_OL * F_fondo, xs_PW = C13_PW - C_PW * F_fondo,
+                  marcada_OL  = xs_OL / (F_marcaje - F_fondo), marcada_PW = xs_PW / (F_marcaje - F_fondo),
+                  total_OL    = xs_OL / (Fc - F_fondo),        total_PW   = xs_PW / (Fc - F_fondo),
+                  marcada_Liq = marcada_OL + marcada_PW,       total_Liq  = total_OL + total_PW)       # NA si falta OL o PW
+
+cat("\n--- botellas con dato por compartimento (calcita marcada) ---\n")
+b %>% group_by(trt, tiempo, stage) %>%
+    summarise(n = n(), OL = sum(!is.na(marcada_OL)), PW = sum(!is.na(marcada_PW)), Liquido = sum(!is.na(marcada_Liq)), .groups = "drop") %>% print(n = Inf)
+
+comp_lab <- c(OL = "Overlying water (OL)", PW = "Porewater (PW)", Liq = "Total liquid (OL + PW)")
+largo <- b %>% select(sample_id, tiempo, stage, trt, site, Sed_dry_g, matches("^(marcada|total)_(OL|PW|Liq)$")) %>%
+    pivot_longer(matches("^(marcada|total)_(OL|PW|Liq)$"), names_to = c("metodo", "comp"), names_sep = "_", values_to = "D") %>%
+    mutate(comp = factor(comp_lab[comp], levels = unname(comp_lab))) %>% filter(!is.na(D))
+
+base_I <- largo %>% filter(stage == "initial") %>% group_by(metodo, comp, trt, site, tiempo) %>% summarise(D_I = mean(D), .groups = "drop")
+fin <- largo %>% filter(stage == "final") %>% left_join(base_I, by = c("metodo", "comp", "trt", "site", "tiempo")) %>%
+    mutate(dD = D - D_I) %>% filter(!is.na(dD))
+masa_sitio <- b %>% group_by(site) %>% summarise(masa = mean(Sed_dry_g, na.rm = TRUE), .groups = "drop")
+
+
+
+# --- CO2 del headspace (fondo = aire del laboratorio = botellas INITIAL de CO2) ---------------------------------------------------------
+#  F_aire = 13C / C del CO2 de las botellas initial de cada sitio x tratamiento x tiempo (suma de 13CO2_umol / suma de umol de CO2).
+#  Exceso de 13C del headspace = 13C_neto_CO2 - C_neto_CO2 x F_aire   (los valores "neto" de la planilla ya son final - blanco de aire).
+#  Calcita marcada = exceso / (F_marcaje - F_aire);  calcita total = exceso / (F_calc - F_aire).
+#  Total (agua + headspace) = delta del total liquido (final - media initial) + headspace, botella por botella.
+comp_hs  <- "Headspace CO2"
+comp_tot <- "Total (water + headspace)"
+aire <- pl %>% transmute(tiempo = as.integer(str_extract(extraction_time, "\\d+")), stage = tolower(stage),
+                         trt = factor(treatment, levels = c("Dry", "Wet")), site = factor(site, levels = c("A", "B")),
+                         C = num(`mmol de CO2`) * 1000, C13 = num(`13CO2_umol`)) %>%
+    filter(stage == "initial", !is.na(site), !is.na(trt), !is.na(tiempo), !is.na(C), !is.na(C13), C > 0) %>%
+    group_by(tiempo, site, trt) %>% summarise(F_aire = sum(C13) / sum(C), .groups = "drop")
+cat("\n--- F_aire (fondo del CO2 = botellas initial) ---\n"); print(aire %>% mutate(F_aire = round(F_aire, 6)), n = Inf)
+hs <- pl %>% transmute(sample_id, tiempo = as.integer(str_extract(extraction_time, "\\d+")), stage = tolower(stage),
+                       trt = factor(treatment, levels = c("Dry", "Wet")), site = factor(site, levels = c("A", "B")),
+                       Sed_dry_g = num(Sed_init_dry_g), Cn = num(C_neto_CO2_umol), C13n = num(`13C_neto_CO2_umol`)) %>%
+    filter(stage == "final", !is.na(site), !is.na(trt), !is.na(tiempo), !is.na(Cn), !is.na(C13n), !sample_id %in% excluir_ids) %>%
+    left_join(aire, by = c("tiempo", "site", "trt")) %>% filter(!is.na(F_aire)) %>%
+    mutate(xs = C13n - Cn * F_aire, marcada = xs / (F_marcaje - F_aire), total = xs / (F_calc[as.character(site)] - F_aire))
+liq <- fin %>% filter(comp == comp_lab[["Liq"]]) %>% select(sample_id, metodo, dD_liq = dD)
+add_hs <- bind_rows(
+    hs %>% select(sample_id, tiempo, stage, trt, site, Sed_dry_g, marcada, total) %>% pivot_longer(c(marcada, total), names_to = "metodo", values_to = "dD") %>%
+        mutate(comp = comp_hs, D = dD, D_I = 0)) %>% select(sample_id, tiempo, stage, trt, site, Sed_dry_g, metodo, comp, D, D_I, dD)
+add_tot <- add_hs %>% inner_join(liq, by = c("sample_id", "metodo")) %>% mutate(comp = comp_tot, dD = dD + dD_liq, D = dD) %>% select(-dD_liq)
+# Dry: no hay agua despues de t0, asi que "agua + headspace" solo existe donde hay total liquido (t0 y, parcial, t1)
+add_hs <- bind_rows(add_hs, add_tot)
+
+# --- valor de la planilla (Dissolution_tt: agua + headspace), por botella y por g de sedimento seco -----------------------------------
+comp_pl <- "Sheet value (water + headspace)"
+pl_fin <- pl %>% transmute(sample_id, tiempo = as.integer(str_extract(extraction_time, "\\d+")), stage = tolower(stage),
+                           trt = factor(treatment, levels = c("Dry", "Wet")), site = factor(site, levels = c("A", "B")),
+                           Sed_dry_g = num(Sed_init_dry_g), v = num(Dissolution_tt)) %>%
+    filter(stage == "final", !is.na(site), !is.na(trt), !is.na(tiempo), !is.na(v), !sample_id %in% excluir_ids)
+add <- bind_rows(pl_fin %>% transmute(sample_id, tiempo, stage, trt, site, Sed_dry_g, metodo = "planilla",   comp = comp_pl, D = v, D_I = 0, dD = v),
+                 pl_fin %>% transmute(sample_id, tiempo, stage, trt, site, Sed_dry_g, metodo = "planilla_g", comp = comp_pl, D = v, D_I = 0, dD = v / Sed_dry_g))
+fin <- bind_rows(fin %>% mutate(comp = as.character(comp), stage = as.character(stage)), add_hs, add) %>%
+    mutate(comp = factor(comp, levels = c(unname(comp_lab), comp_hs, comp_tot, comp_pl)))
+
+# --- resumen y estadistica -----------------------------------------------------------------------------------------------------------
+est <- fin %>% group_by(metodo, comp, trt, site, tiempo) %>%
+    summarise(n = n(), media = mean(dD), SD = sd(dD),
+              p_vs_cero = if (n() >= 3 && isTRUE(sd(dD) > 0)) t.test(dD)$p.value else NA_real_, .groups = "drop") %>%
+    group_by(metodo) %>% mutate(p_Holm = p.adjust(p_vs_cero, "holm")) %>% ungroup() %>%
+    left_join(masa_sitio, by = "site") %>% mutate(media_por_g = ifelse(metodo == "planilla_g", NA_real_, media / masa)) %>% select(-masa) %>%
+    arrange(metodo, comp, trt, site, tiempo)
+cat("\n--- delta de 24 h (umol por botella; media, SD entre botellas; p contra cero, Holm) ---\n")
+print(est %>% mutate(across(c(media, SD, media_por_g), ~ signif(.x, 3)), across(c(p_vs_cero, p_Holm), ~ round(.x, 3))), n = Inf, width = Inf)
+write.csv2(est, file.path(carpeta_out, "T13_disolucion_24h_tabla.csv"), row.names = FALSE)
+
+# Dry vs Wet en t0
+t0 <- fin %>% filter(tiempo == 0) %>% group_by(metodo, comp, site) %>% group_modify(~ {
+    a <- .x$dD[.x$trt == "Dry"]; w <- .x$dD[.x$trt == "Wet"]
+    if (length(a) < 2 || length(w) < 2) return(tibble(media_Dry = NA_real_, media_Wet = NA_real_, p = NA_real_))
+    tibble(media_Dry = mean(a), media_Wet = mean(w), p = t.test(a, w)$p.value)
+}) %>% ungroup() %>% group_by(metodo) %>% mutate(p_Holm = p.adjust(p, "holm")) %>% ungroup()
+cat("\n--- t0: Dry vs Wet (Welch, Holm) ---\n")
+print(t0 %>% mutate(across(c(media_Dry, media_Wet), ~ signif(.x, 3)), across(c(p, p_Holm), ~ round(.x, 3))), n = Inf, width = Inf)
+write.csv2(t0, file.path(carpeta_out, "T13_disolucion_24h_t0_Dry_vs_Wet.csv"), row.names = FALSE)
+
+# --- figuras (los paneles se separan por compartimento: OL, PW, total liquido, headspace, total agua + headspace) ---------------------------------------------------------------------------------------------------------------
+dod <- position_dodge(width = 0.25)
+hacer_fig <- function(m, ylab, titulo, archivo_png) {
+    f <- fin %>% filter(metodo == m); e <- est %>% filter(metodo == m)
+    g <- ggplot() +
+        geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40", linewidth = 0.4) +
+        geom_point(data = f, aes(tiempo, dD, colour = site), position = position_jitterdodge(jitter.width = 0.05, dodge.width = 0.25, seed = 1), size = 1.3, alpha = 0.45) +
+        geom_line(data = e, aes(tiempo, media, colour = site, group = site), position = dod, linewidth = 0.6) +
+        geom_errorbar(data = e, aes(tiempo, ymin = media - SD, ymax = media + SD, colour = site), position = dod, width = 0.2, linewidth = 0.4) +
+        geom_point(data = e, aes(tiempo, media, colour = site), position = dod, shape = 18, size = 3.8) +
+        facet_grid(trt ~ comp, scales = "free_y") +
+        scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4)) +
+        scale_y_continuous(labels = function(x) format(x, scientific = FALSE, trim = TRUE)) +
+        scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
+        labs(x = NULL, y = ylab, title = titulo,
+             subtitle = if (grepl("^planilla", m)) "Dissolution_tt of the sheet (final bottles, already net of the initial bottles). Mean \u00b1 SD; dots = bottles."
+                        else "Final bottle minus mean of the initial bottles of the same group and time. Mean \u00b1 SD; dots = bottles.",
+             caption = if (grepl("^planilla", m)) "Final bottles only (closed for 24 h). Includes water and headspace CO2."
+                       else "Dry has water only at t0 (partial porewater at t1). Headspace background = laboratory air (initial CO2 bottles).") +
+        theme_minimal(base_size = 12) +
+        theme(legend.position = "bottom", panel.grid.minor = element_blank(), strip.text = element_text(face = "bold"), plot.title = element_text(face = "bold", size = 12))
+    ggsave(file.path(carpeta_out, archivo_png), g, width = if (grepl("^planilla", m)) 8 else 17, height = 6.5, dpi = 200)
+    print(g)
+}
+hacer_fig("marcada", "13C-labelled calcite dissolved in 24 h (\u00b5mol per bottle)", "Dissolution of 13C-labelled calcite in 24 h", "T13_marcada_24h.png")
+hacer_fig("total",   "Total calcite dissolved in 24 h (\u00b5mol CaCO3 per bottle)", "Dissolution of total calcite in 24 h (mixture method)", "T13_total_24h.png")
+hacer_fig("planilla",   "Labelled calcite dissolved in 24 h (\u00b5mol per bottle per day)", "Dissolution of 13C-labelled calcite in 24 h (sheet value)", "T13_planilla_24h.png")
+hacer_fig("planilla_g", "Labelled calcite dissolved in 24 h (\u00b5mol per g dry sediment per day)", "Dissolution of 13C-labelled calcite per gram of sediment in 24 h", "T13_planilla_24h_por_g.png")
