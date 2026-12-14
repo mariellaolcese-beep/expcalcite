@@ -249,3 +249,86 @@ t0_ancho <- est0 %>%
 cat("\n=== t0: Dry y Wet lado a lado (ΔD ± SD, µmol de CaCO3 total; * = distinguible del ruido) ===\n")
 print(t0_ancho, n = Inf, width = Inf)
 write.csv2(t0_ancho, "Disolucion_mi_metodo_t0_Dry_vs_Wet.csv", row.names = FALSE)
+
+
+
+
+
+
+#RC
+# ======================================================================================================================
+#  TEMA 9. DISOLUCION DE CALCITA MARCADA A LARGO PLAZO -- OPCION 1: integrar la tasa de 24 h por cada intervalo
+#  Script NUEVO. Colores: A negro (#1A1A1A), B celeste grisaceo (#8DB3C9). Figuras en ingles.
+#
+#  QUE HACE (simple):
+#   1) Toma la disolucion de 24 h de cada botella FINAL (Dissolution_tt, umol por botella por dia), igual que T6.
+#   2) Por grupo (sitio x tratamiento) y tiempo saca el promedio.
+#   3) SUPUESTO: la tasa medida en el tiempo t vale para TODO el intervalo que termina en t (t1: dia 0-14, t2: 14-28, t3: 28-56, t4: 56-77).
+#   4) Disuelto en el intervalo = tasa promedio x dias del intervalo. Acumulado = suma de los intervalos.
+#   5) SD: cada tiempo son botellas distintas -> SD del intervalo = SD x dias; SD acumulada = raiz de la suma de cuadrados.
+#   t0 no se integra (es el dia de la adicion, no cubre ningun intervalo).
+#  SALIDAS: T9_op1_intervalos.csv, T9_op1_acumulado.csv, dos figuras (por botella y por g de sedimento seco).
+# ======================================================================================================================
+library(tidyverse)
+
+archivo      <- "C:/Experimentcalcite/data/planilla_total.csv"
+carpeta_out  <- "C:/Experimentcalcite/resultados"
+codificacion <- "UTF-8"
+dias_int     <- c(t1 = 14, t2 = 14, t3 = 28, t4 = 21)      # dias de cada intervalo
+dia_fin      <- c(t1 = 14, t2 = 28, t3 = 56, t4 = 77)      # dia en que termina cada intervalo
+excluir_ids  <- character(0)
+col_site     <- c(A = "#1A1A1A", B = "#8DB3C9")
+etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
+dir.create(carpeta_out, showWarnings = FALSE, recursive = TRUE)
+
+num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", as.character(x))))
+lineas <- readLines(archivo, n = 20, warn = FALSE, encoding = codificacion)
+fila_header <- grep("sample_id", lineas)[1]
+sep <- if (grepl(";", lineas[fila_header])) ";" else if (grepl("\t", lineas[fila_header])) "\t" else ","
+pl <- read_delim(archivo, delim = sep, skip = fila_header - 1, col_types = cols(.default = col_character()),
+                 locale = locale(encoding = codificacion), na = c("", "NA"), show_col_types = FALSE)
+pl <- pl[, !grepl("^\\.\\.\\.[0-9]+$", names(pl))]
+
+b <- pl %>% transmute(sample_id,
+                      tiempo = as.integer(gsub("\\D", "", extraction_time)),
+                      stage  = tolower(stage),
+                      trt    = factor(treatment, levels = c("Dry", "Wet")),
+                      site   = factor(site, levels = c("A", "B")),
+                      botella = num(Dissolution_tt),
+                      por_g   = num(Dissolution_tt) / num(Sed_init_dry_g)) %>%
+    filter(stage == "final", tiempo >= 1, !is.na(site), !is.na(trt), !is.na(botella), !sample_id %in% excluir_ids)
+
+# --- por grupo y tiempo -> intervalo -> acumulado --------------------------------------------------------------------------
+largo <- b %>% pivot_longer(c(botella, por_g), names_to = "unidad", values_to = "v")
+inter <- largo %>% group_by(unidad, trt, site, tiempo) %>%
+    summarise(n = n(), tasa = mean(v), sd_tasa = sd(v), .groups = "drop") %>%
+    mutate(dias = dias_int[tiempo], disuelto = tasa * dias, sd_disuelto = sd_tasa * dias, dia = dia_fin[tiempo])
+acum <- inter %>% arrange(unidad, trt, site, tiempo) %>% group_by(unidad, trt, site) %>%
+    mutate(acumulado = cumsum(disuelto), sd_acum = sqrt(cumsum(sd_disuelto^2))) %>% ungroup()
+cat("\n--- por intervalo (tasa promedio x dias) y acumulado ---\n")
+print(acum %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf, width = Inf)
+write.csv2(inter, file.path(carpeta_out, "T9_op1_intervalos.csv"), row.names = FALSE)
+write.csv2(acum,  file.path(carpeta_out, "T9_op1_acumulado.csv"),  row.names = FALSE)
+
+# --- figuras ----------------------------------------------------------------------------------------------------------------
+tema <- theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(), legend.position = "bottom", plot.title = element_text(face = "bold", size = 12))
+hacer_fig <- function(u, ylab, titulo, archivo_png) {
+    d <- acum %>% filter(unidad == u)
+    g <- ggplot(d, aes(dia, acumulado, colour = site, group = site)) +
+        geom_hline(yintercept = 0, colour = "grey60", linetype = "dotted") +
+        geom_line(position = position_dodge(width = 2)) +
+        geom_errorbar(aes(ymin = acumulado - sd_acum, ymax = acumulado + sd_acum), width = 0, position = position_dodge(width = 2)) +
+        geom_point(size = 2.5, position = position_dodge(width = 2)) +
+        facet_wrap(~trt) +
+        scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
+        scale_x_continuous(breaks = c(0, 14, 28, 56, 77)) +
+        labs(title = titulo,
+             subtitle = "Mean 24 h rate of each sampling time x days of its interval, summed. Bars = SD propagated across times.",
+             x = "Day of the experiment", y = ylab,
+             caption = "Assumption: the rate measured in 24 h at each time applies to the whole interval that ends at that time.") + tema
+    ggsave(file.path(carpeta_out, archivo_png), g, width = 9, height = 5, dpi = 200)
+    print(g)
+}
+hacer_fig("botella", "Cumulative labelled calcite dissolved (\u00b5mol per bottle)", "Cumulative dissolution of 13C-labelled calcite", "T9_op1_acumulado_botella.png")
+hacer_fig("por_g",   "Cumulative labelled calcite dissolved (\u00b5mol per g dry sediment)", "Cumulative dissolution of 13C-labelled calcite per gram of sediment", "T9_op1_acumulado_g.png")
