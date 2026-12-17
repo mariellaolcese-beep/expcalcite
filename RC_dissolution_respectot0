@@ -1,0 +1,131 @@
+# ======================================================================================================================
+#  TEMA 17. DISOLUCION DE CALCITA MARCADA FRENTE A t0 (acumulada, largo plazo) -- botellas INITIAL, solo Wet
+#  Script NUEVO e independiente. Colores: A negro (#1A1A1A), B celeste grisaceo (#8DB3C9). Figuras en ingles.
+#  LEE LA PLANILLA SOLO (planilla_total.csv). SIN pruebas estadisticas. Puntos = promedio de 4 botellas; barras = +-1 SD.
+#
+#  QUE CALCULA (por botella INITIAL, igual que DIC y Ca "frente a t0"):
+#    exceso de 13C   xs = 13DIC_vs_t0_umol - DIC_vs_t0_mmol x 1000 x F_fondo        (umol de 13C; los dos "frente a t0" ya vienen de la hoja)
+#    calcita marcada disuelta desde t0   D = xs / (F_marcaje - F_fondo)             (umol de calcita marcada)
+#    "por dia" = D / dias desde t0 (14, 28, 56, 77).   Con por_g = TRUE todo se divide ademas entre Sed_init_dry_g (umol por g de sedimento seco).
+#  CONSTANTES: F_marcaje = 0.99 (el de la hoja);  F_fondo = Viladrau, d13C = -16.3 permil (= 0.010878), el mismo de la hoja.
+#  LIMITES: solo el AGUA (OL + PW); el CO2 del headspace NO entra (las botellas initial solo guardan aire del laboratorio).
+#           Es el 13C que sigue en el agua: el que salio como CO2 al abrir las botellas o volvio a precipitar no se cuenta (cota minima).
+#  SALIDAS (carpeta_sal): T17_Disolucion_vs_t0_resumen_compacto.csv (mismos encabezados que T1-T5, se puede apilar), _tabla.csv, _por_botella.csv, dos figuras.
+# ======================================================================================================================
+library(tidyverse)
+
+archivo      <- "C:/Experimentcalcite/data/planilla_total.csv"
+carpeta_out  <- "C:/Experimentcalcite/resultados"
+codificacion <- "UTF-8"
+prefijo      <- "T17_Disolucion_vs_t0"
+tema_id      <- "T17"
+dias         <- c(0, 14, 28, 56, 77)                     # dias de t0..t4
+excluir_ids  <- character(0)                              # p.ej. c("t4I-AW1") para quitar botellas raras
+mostrar_botellas <- TRUE                                  # TRUE = dibuja ademas cada botella como punto pequeno y palido
+por_g        <- TRUE                                      # TRUE = umol por g de sedimento seco; FALSE = umol por botella
+col_site     <- c(A = "#1A1A1A", B = "#8DB3C9")
+etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
+
+col_13DIC <- "13DIC_vs_t0_umol"                           # columnas de la hoja
+col_DIC   <- "DIC_vs_t0_mmol"
+F_marcaje <- 0.99
+R_VPDB    <- 0.0111802
+F_fondo   <- { r <- R_VPDB * (1 - 16.3 / 1000); r / (1 + r) }   # Viladrau, d13C = -16.3 permil
+
+if (por_g) prefijo <- paste0(prefijo, "_g")
+carpeta_sal <- file.path(carpeta_out, prefijo)
+dir.create(carpeta_sal, showWarnings = FALSE, recursive = TRUE)
+
+# --- 1) leer la planilla -------------------------------------------------------------------------------------------------------
+num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", as.character(x))))
+lineas <- readLines(archivo, n = 20, warn = FALSE, encoding = codificacion)
+fila_header <- grep("sample_id", lineas)[1]
+if (is.na(fila_header)) stop("No se encontro 'sample_id' en las primeras 20 lineas del archivo.")
+linea_hdr <- lineas[fila_header]
+sep <- if (grepl(";", linea_hdr)) ";" else if (grepl("\t", linea_hdr)) "\t" else ","
+pl <- read_delim(archivo, delim = sep, skip = fila_header - 1, col_types = cols(.default = col_character()),
+                 locale = locale(encoding = codificacion), na = c("", "NA"), show_col_types = FALSE)
+pl <- pl[, !grepl("^\\.\\.\\.[0-9]+$", names(pl))]
+faltan <- setdiff(c("sample_id", "extraction_time", "stage", "treatment", "site", "Sed_init_dry_g", col_13DIC, col_DIC), names(pl))
+if (length(faltan) > 0) stop("Faltan columnas en la planilla: ", paste(faltan, collapse = ", "))
+
+# --- 2) valor por botella INITIAL (Wet, t1 a t4) ---------------------------------------------------------------------------------
+b <- pl %>% transmute(sample_id,
+                      tiempo = as.integer(gsub("\\D", "", extraction_time)),
+                      stage  = tolower(stage),
+                      trt    = factor(treatment, levels = c("Dry", "Wet")),
+                      site   = factor(site, levels = c("A", "B")),
+                      Sed_g  = num(Sed_init_dry_g),
+                      C13    = num(.data[[col_13DIC]]),
+                      DICm   = num(.data[[col_DIC]])) %>%
+    filter(stage == "initial", trt == "Wet", tiempo >= 1, !is.na(site), !is.na(tiempo), !is.na(C13), !is.na(DICm),
+           !sample_id %in% excluir_ids) %>%
+    mutate(dia    = dias[tiempo + 1],
+           exceso = C13 - DICm * 1000 * F_fondo,              # umol de 13C sobre el fondo
+           D      = exceso / (F_marcaje - F_fondo),           # umol de calcita marcada disuelta desde t0
+           Dv     = if (por_g) D / Sed_g else D)
+if (nrow(b) == 0) stop("Ninguna botella con numero en esas columnas. Revisa el CSV.")
+
+u1 <- if (por_g) "umol/g" else "umol"
+u2 <- if (por_g) "umol/g/dia" else "umol/dia"
+largo <- bind_rows(b %>% mutate(variable = "Calcita marcada vs t0",          unidad = u1, v = Dv),
+                   b %>% mutate(variable = "Calcita marcada vs t0 por dia",  unidad = u2, v = Dv / dia)) %>%
+    mutate(dec = 4)
+write.csv2(largo %>% select(sample_id, tiempo, dia, trt, site, variable, unidad, v), file.path(carpeta_sal, paste0(prefijo, "_por_botella.csv")), row.names = FALSE)
+
+# --- 3) tabla: n, promedio, SD y error estandar por grupo y tiempo ---------------------------------------------------------------
+res <- largo %>% group_by(variable, unidad, dec, trt, site, tiempo, dia) %>%
+    summarise(n = n(), media = mean(v), desv = sd(v), err_est = sd(v) / sqrt(n()), .groups = "drop")
+cat("\n--- n, promedio y SD por grupo y tiempo ---\n")
+print(res %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf, width = Inf)
+write.csv2(res, file.path(carpeta_sal, paste0(prefijo, "_tabla.csv")), row.names = FALSE)
+
+# --- 3b) TABLA COMPACTA (mismos encabezados que T1-T5: se puede apilar en la misma pestana) -----------------------------------------
+cols_grupo <- c("AD_media", "AD_SD", "AW_media", "AW_SD", "BD_media", "BD_SD", "BW_media", "BW_SD", "AD_n", "AW_n", "BD_n", "BW_n")
+compacto <- res %>%
+    mutate(grupo = paste0(site, ifelse(trt == "Dry", "D", "W")), semana = round(dia / 7, 1),
+           media = round(media, dec), desv = round(desv, dec)) %>%
+    select(variable, unidad, tiempo, semana, grupo, media, desv, n) %>%
+    pivot_wider(names_from = grupo, values_from = c(media, desv, n), names_glue = "{grupo}_{.value}") %>%
+    rename_with(~ sub("_desv$", "_SD", .x)) %>%
+    mutate(tema = tema_id, tipo = "largo plazo") %>%
+    arrange(variable, tiempo)
+for (cc in setdiff(cols_grupo, names(compacto))) compacto[[cc]] <- NA_real_   # Dry no tiene agua: queda vacio
+compacto <- compacto %>% select(tema, tipo, variable, unidad, tiempo, all_of(cols_grupo), semana)
+cat("\n--- TABLA COMPACTA ---\n")
+print(compacto, n = Inf, width = Inf)
+write.csv2(compacto, file.path(carpeta_sal, paste0(prefijo, "_resumen_compacto.csv")), row.names = FALSE)
+
+# --- 4) figuras (se imprimen en la consola de RStudio y se guardan) -----------------------------------------------------------------
+tema <- theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(), legend.position = "bottom", plot.title = element_text(face = "bold", size = 12))
+dod <- position_dodge(width = 2)
+und <- if (por_g) "per g of dry sediment" else "per bottle"
+grafica <- function(nom, ylab, titulo, archivo_png) {
+    d  <- res %>% filter(variable == nom)
+    dd <- largo %>% filter(variable == nom)                       # una fila por botella
+    capa_botellas <- if (mostrar_botellas) list(geom_point(data = dd, aes(y = v), position = dod, size = 1.7, alpha = 0.35)) else NULL
+    n_max <- max(d$n)
+    exc   <- d %>% filter(n != n_max) %>% mutate(txt = paste0("site ", site, " t", tiempo, ": n = ", n))
+    cap   <- paste0("Wet treatment, initial bottles only. n = ", n_max, " bottles per point",
+                    if (nrow(exc) > 0) paste0(" (except ", paste(exc$txt, collapse = "; "), ")") else "",
+                    ". Water only (OL + PW); headspace CO2 not included.")
+    p <- ggplot(d, aes(dia, media, colour = site, group = site)) +
+        geom_hline(yintercept = 0, linetype = "dotted", colour = "grey55", linewidth = 0.4) +
+        capa_botellas +
+        geom_line(position = dod, linewidth = 0.7) +
+        geom_errorbar(aes(ymin = media - desv, ymax = media + desv), width = 0, position = dod, linewidth = 0.5) +
+        geom_point(position = dod, size = 3) +
+        scale_x_continuous(breaks = dias, labels = paste0("t", 0:4, "\n(day ", dias, ")")) +
+        scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
+        labs(x = "Sampling time", y = ylab, title = titulo,
+             subtitle = "Large dot = mean of the initial bottles of each group; bars = standard deviation (SD); small pale dots = individual bottles.", caption = cap) + tema
+    print(p)
+    ggsave(file.path(carpeta_sal, archivo_png), p, width = 9, height = 5, dpi = 300)
+}
+grafica("Calcita marcada vs t0",
+        paste0("Labelled calcite dissolved since t0 (\u00b5mol ", und, ")"),
+        "Labelled calcite dissolved in the water since the start of the experiment", paste0(prefijo, "_acumulada.png"))
+grafica("Calcita marcada vs t0 por dia",
+        paste0("Labelled calcite dissolved since t0 (\u00b5mol ", und, " per day)"),
+        "Labelled calcite dissolved in the water since the start, per day", paste0(prefijo, "_por_dia.png"))
