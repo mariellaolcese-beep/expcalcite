@@ -56,13 +56,17 @@ vars <- bind_rows(vars, tribble(
 ))
 vars$div_dias <- grepl("vs t0 por dia$", vars$etiqueta)      # TRUE = a esa variable se le divide ademas el valor entre los dias desde t0
 
-# --- figuras que se dibujan (una por variable, sin apilar): solo estas 4 -------------------------------------------------------
-vars$en_fig <- vars$etiqueta %in% c("Ca liquido %", "Ca liquido entre tiempos mmol por dia", "Ca solido %", "Ca solido entre tiempos mmol por dia")
+# --- figuras que se dibujan (una por variable, sin apilar): las 4 de siempre + las 3 "vs t0 por dia" -------------------------------------------------------
+vars$en_fig <- vars$etiqueta %in% c("Ca liquido %", "Ca liquido entre tiempos mmol por dia", "Ca solido %", "Ca solido entre tiempos mmol por dia",
+                                       "Ca liquido vs t0 por dia", "Ca solido vs t0 por dia", "Ca suma vs t0 por dia")
 poner <- function(et, ylab, titulo) { k <- which(vars$etiqueta == et); vars$ylab[k] <<- ylab; vars$titulo[k] <<- titulo }
 poner("Ca liquido %", "Change in dissolved Ca (% relative to t0)", "Calcium in the water relative to the start of the experiment")
 poner("Ca liquido entre tiempos mmol por dia", "Change in dissolved Ca (mmol Ca per bottle per day)", "Calcium in the water: change per day between consecutive sampling times")
 poner("Ca solido %", "Change in sediment Ca (% relative to t0)", "Calcium in the sediment relative to the start of the experiment")
 poner("Ca solido entre tiempos mmol por dia", "Change in sediment Ca (mmol Ca per bottle per day)", "Calcium in the sediment: change per day between consecutive sampling times")
+poner("Ca liquido vs t0 por dia", "Change in dissolved Ca relative to t0 (mmol Ca per bottle per day)", "Calcium in the water: change per day relative to the start of the experiment")
+poner("Ca solido vs t0 por dia", "Change in sediment Ca relative to t0 (mmol Ca per bottle per day)", "Calcium in the sediment: change per day relative to the start of the experiment")
+poner("Ca suma vs t0 por dia", "Change in water + sediment Ca relative to t0 (mmol Ca per bottle per day)", "Calcium in water + sediment: change per day relative to the start of the experiment")
 
 # --- POR GRAMO DE SEDIMENTO SECO ------------------------------------------------------------------------------------------------
 por_g <- TRUE      # TRUE  = cada botella se divide entre su Sed_init_dry_g ANTES de promediar -> umol (o umol 13C) por g de sedimento seco por dia.
@@ -167,6 +171,7 @@ grafica <- function(i) {
     d   <- res %>% filter(variable %in% nom)
     dd  <- b %>% filter(variable %in% nom)
     if (!any(d$trt == "Dry" & d$tiempo > 0)) { d <- d %>% filter(trt == "Wet"); dd <- dd %>% filter(trt == "Wet") }   # sin Dry despues de t0: no se muestra
+    d <- d %>% filter(tiempo >= 1); dd <- dd %>% filter(tiempo >= 1)       # t0 frente a t0 no tiene sentido: la figura empieza en t1 (la tabla conserva t0 como error experimental)
     n_max <- max(d$n)
     exc   <- d %>% filter(n != n_max) %>% mutate(txt = paste0(trt, " site ", site, " t", tiempo, ": n = ", n))
     cap   <- paste0("Initial bottles only (bottles sacrificed at each sampling time). n = ", n_max, " bottles per point",
@@ -183,7 +188,7 @@ grafica <- function(i) {
         geom_errorbar(aes(ymin = media - desv, ymax = media + desv), width = 0.12, position = dod, linewidth = 0.5) +
         geom_point(position = dod, size = 3) +
         (if (una) facet_wrap(~ trt, nrow = 1) else facet_grid(variable ~ trt, scales = "free_y")) +
-        scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4)) +
+        scale_x_continuous(breaks = 1:4, labels = paste0("t", 1:4)) +
         scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
         labs(x = "Sampling time", y = if (una) vars$ylab[ii] else "value", title = vars$titulo[ii[1]],
              subtitle = "Dot = mean of the initial bottles of each group; bars = standard deviation (SD) among those bottles.", caption = cap) + tema
@@ -331,7 +336,7 @@ if (length(col_OL) == 0 || length(col_PW) == 0) {
         geom_line(position = dod, linewidth = 0.7) +
         geom_errorbar(aes(ymin = media - desv, ymax = media + desv), width = 0.12, position = dod, linewidth = 0.5, linetype = "solid") +
         geom_point(position = dod, size = 3) +
-        scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4)) +
+        scale_x_continuous(breaks = 1:4, labels = paste0("t", 1:4)) +
         scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment") +
         scale_shape_manual(values = c(16, 17), name = NULL) + scale_linetype_manual(values = c("solid", "dashed"), name = NULL) +
         labs(x = "Sampling time", y = paste0("Calcium (", unidad_op, ")"),
