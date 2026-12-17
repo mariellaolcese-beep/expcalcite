@@ -128,7 +128,7 @@ for (v in unique(tabla$variable)) {
         scale_shape_manual(values = c(16, 17, 15), name = NULL) + scale_linetype_manual(values = c("dashed", "solid", "dotted"), name = NULL) +
         labs(x = "Sampling time", y = paste0(v, ": change relative to t0 (\u00b5mol per g of dry sediment per day)"),
              title = paste0(v, " by layer: overlying water, porewater and their sum"),
-             subtitle = "Dry and Wet, initial bottles. Big symbol = mean, bars = SD, small faint dots = individual bottles. Net of what entered each layer. Dry after t0 has no overlying water (dried): only porewater; Dry total not drawn.") + tema
+             subtitle = "Dry and Wet, initial bottles. Big symbol = mean, bars = SD, small faint dots = individual bottles. Net of what entered each layer.\nDry after t0 has no overlying water (dried): only porewater; Dry total not drawn.") + tema
     print(p); ggsave(file.path(carpeta_sal, paste0("T28_fig_", gsub("[^A-Za-z]", "", v), ".png")), p, width = 10, height = 5.2, dpi = 300)
 }
 cat("\nListo. Archivos en: ", carpeta_sal, "\n", sep = "")
