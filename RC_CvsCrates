@@ -1,0 +1,123 @@
+# ======================================================================================================================
+#  TEMA 25. SINTESIS DE TASAS EN umol POR g DE SEDIMENTO SECO POR DIA (Wet): FRENTE AL TIEMPO ANTERIOR y FRENTE A t0.
+#  Script NUEVO. Lee la planilla (no hay numeros a mano). Sustituye al tema 8 (que estaba en umol por botella y con numeros escritos a mano).
+#  Hace CUATRO figuras (se imprimen en RStudio y se guardan):
+#     1) tiempo anterior, las tres series: cambio de DIC, CO2 emitido y cambio de Ca del agua.
+#     2) tiempo anterior, produccion neta de DIC (= cambio de DIC + CO2 emitido) frente al cambio de Ca.
+#     3) frente a t0, las tres series.
+#     4) frente a t0, produccion neta de DIC frente al cambio de Ca.
+#  Si solo fuera disolucion de calcita, la produccion neta de DIC y el Ca se solaparian (1:1).
+#  DE DONDE SALE CADA SERIE (promedio de las botellas; barra = SD entre botellas; todo x 1000 / Sed_init_dry_g de cada botella)
+#    TIEMPO ANTERIOR (intervalos 14, 14, 28, 21 dias):
+#       cambio de DIC : initial, DIC_vs_tiempo_anterior_mmoldia           cambio de Ca : initial, Ca_vs_t_anterior_l_mmol_dia
+#       CO2 emitido   : final (cerradas 24 h), C_neto_CO2_umol; la tasa de cada tiempo se aplica al intervalo que termina en ese tiempo.
+#    FRENTE A t0 (14, 28, 56, 77 dias desde t0):
+#       cambio de DIC : initial, DIC_vs_t0_mmol / dias desde t0           cambio de Ca : initial, Ca_vs_t0_l_mmol_sin_vd / dias desde t0
+#       CO2 emitido   : suma de (tasa x dias de cada intervalo) desde t0 hasta tk, dividida entre los dias desde t0.
+#                       SD = raiz(suma de (SD de cada tasa x dias)^2) / dias desde t0 (tiempos distintos = botellas distintas).
+#  La SD de la produccion neta es raiz(SD_DIC^2 + SD_CO2^2), porque son botellas distintas (initial y final).
+#  Salidas: T25_tabla_vs_anterior.csv, T25_tabla_vs_t0.csv y las 4 figuras (T25_fig1..fig4).
+# ======================================================================================================================
+library(tidyverse)
+
+archivo      <- "C:/Experimentcalcite/data/planilla_total.csv"
+carpeta_out  <- "C:/Experimentcalcite/resultados"
+codificacion <- "UTF-8"
+prefijo      <- "T25_Sintesis_vs_t0"
+dias         <- c(0, 14, 28, 56, 77)
+excluir_ids  <- character(0)                       # p.ej. c("t4I-AW1") para quitar botellas raras
+col_site     <- c(A = "#1A1A1A", B = "#8DB3C9")
+etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
+carpeta_sal  <- file.path(carpeta_out, prefijo)
+dir.create(carpeta_sal, showWarnings = FALSE, recursive = TRUE)
+
+# --- 1) leer la planilla -------------------------------------------------------------------------------------------------------
+num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", as.character(x))))
+lineas <- readLines(archivo, n = 20, warn = FALSE, encoding = codificacion)
+fila_header <- grep("sample_id", lineas)[1]
+if (is.na(fila_header)) stop("No se encontro 'sample_id' en las primeras 20 lineas del archivo.")
+linea_hdr <- lineas[fila_header]
+sep <- if (grepl(";", linea_hdr)) ";" else if (grepl("\t", linea_hdr)) "\t" else ","
+pl <- read_delim(archivo, delim = sep, skip = fila_header - 1, col_types = cols(.default = col_character()),
+                 locale = locale(encoding = codificacion), na = c("", "NA"), show_col_types = FALSE)
+pl <- pl[, !grepl("^\\.\\.\\.[0-9]+$", names(pl))]
+inter <- c(14, 14, 28, 21)                    # dias de cada intervalo (t0->t1, t1->t2, t2->t3, t3->t4)
+
+need <- c("sample_id", "extraction_time", "stage", "treatment", "site", "Sed_init_dry_g", "C_neto_CO2_umol",
+          "DIC_vs_t0_mmol", "Ca_vs_t0_l_mmol_sin_vd", "DIC_vs_tiempo_anterior_mmoldia", "Ca_vs_t_anterior_l_mmol_dia")
+faltan <- setdiff(need, names(pl))
+if (length(faltan) > 0) stop("Faltan columnas en la planilla: ", paste(faltan, collapse = ", "))
+g <- function(n) num(pl[[n]])
+d <- tibble(sample_id = pl$sample_id, tiempo = as.integer(gsub("\\D", "", pl$extraction_time)), stage = tolower(pl$stage),
+            trt = pl$treatment, site = factor(pl$site, levels = c("A", "B")), Sed_g = g("Sed_init_dry_g"),
+            DIC_t0 = g("DIC_vs_t0_mmol"), Ca_t0 = g("Ca_vs_t0_l_mmol_sin_vd"),
+            DIC_ant = g("DIC_vs_tiempo_anterior_mmoldia"), Ca_ant = g("Ca_vs_t_anterior_l_mmol_dia"), CO2 = g("C_neto_CO2_umol")) %>%
+    filter(trt == "Wet", !is.na(site), tiempo >= 1, !is.na(Sed_g), !sample_id %in% excluir_ids) %>%
+    mutate(dia = dias[tiempo + 1])
+
+# tasa de CO2 por tiempo (final), umol por g seco por dia
+tasa <- d %>% filter(stage == "final", !is.na(CO2)) %>% mutate(v = CO2 / Sed_g) %>%
+    group_by(site, tiempo) %>% summarise(n = n(), tasa = mean(v), SDt = sd(v), .groups = "drop") %>% mutate(dias_int = inter[tiempo])
+cat("\n--- CO2 por tiempo (tasa de 24 h, umol por g seco por dia) ---\n")
+print(as.data.frame(tasa %>% mutate(across(where(is.numeric), ~ signif(.x, 3)))), row.names = FALSE)
+
+tema <- theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(), legend.position = "bottom", plot.title = element_text(face = "bold", size = 12),
+          strip.text = element_text(face = "bold", size = 12), legend.key.width = unit(1.6, "cm"))
+dod <- position_dodge(width = 0.3)
+niv3 <- c("DIC change", "CO2 emitted", "Ca change in the water")
+
+sintesis <- function(modo) {
+    t0 <- modo == "t0"
+    ini <- d %>% filter(stage == "initial") %>%
+        mutate(`DIC change` = if (t0) DIC_t0 * 1000 / Sed_g / dia else DIC_ant * 1000 / Sed_g,
+               `Ca change in the water` = if (t0) Ca_t0 * 1000 / Sed_g / dia else Ca_ant * 1000 / Sed_g) %>%
+        pivot_longer(c(`DIC change`, `Ca change in the water`), names_to = "serie", values_to = "v") %>% filter(!is.na(v)) %>%
+        group_by(site, tiempo, serie) %>% summarise(n = n(), media = mean(v), SD = sd(v), .groups = "drop")
+    co2 <- if (t0) {
+        tasa %>% arrange(site, tiempo) %>% group_by(site) %>%
+            mutate(acum = cumsum(tasa * dias_int), var_acum = cumsum((SDt * dias_int)^2), dia = dias[tiempo + 1]) %>% ungroup() %>%
+            transmute(site, tiempo, serie = "CO2 emitted", n, media = acum / dia, SD = sqrt(var_acum) / dia)
+    } else {
+        tasa %>% transmute(site, tiempo, serie = "CO2 emitted", n, media = tasa, SD = SDt)
+    }
+    dat <- bind_rows(ini, co2) %>% mutate(serie = factor(serie, levels = niv3))
+    neta <- dat %>% filter(serie %in% c("DIC change", "CO2 emitted")) %>% group_by(site, tiempo) %>%
+        summarise(n = min(n), media = sum(media), SD = sqrt(sum(SD^2)), .groups = "drop") %>% mutate(serie = "Net DIC production (DIC change + CO2 emitted)")
+    ca <- dat %>% filter(serie == "Ca change in the water") %>% mutate(serie = "Ca change in the water") %>% select(site, tiempo, n, media, SD, serie)
+    fig2 <- bind_rows(neta, ca) %>% mutate(serie = factor(serie, levels = c("Net DIC production (DIC change + CO2 emitted)", "Ca change in the water")))
+    tabla <- bind_rows(dat %>% mutate(serie = as.character(serie)), neta) %>% arrange(serie, site, tiempo) %>% mutate(unidad = "umol/g/dia")
+    cat("\n--- Tasas ", if (t0) "FRENTE A t0" else "FRENTE AL TIEMPO ANTERIOR", " en umol por g de sedimento seco por dia (promedio y SD), Wet ---\n", sep = "")
+    print(as.data.frame(tabla %>% mutate(across(where(is.numeric), ~ signif(.x, 3)))), row.names = FALSE)
+    write.csv2(tabla, file.path(carpeta_sal, paste0("T25_tabla_", if (t0) "vs_t0" else "vs_anterior", ".csv")), row.names = FALSE)
+
+    etiq_x <- if (t0) c("t1\n(day 0-14)", "t2\n(day 0-28)", "t3\n(day 0-56)", "t4\n(day 0-77)") else
+                      c("t1\n(day 0-14)", "t2\n(day 14-28)", "t3\n(day 28-56)", "t4\n(day 56-77)")
+    xlab <- if (t0) "Sampling time (days since t0)" else "Sampling interval"
+    ylab <- if (t0) "Rate relative to t0 (\u00b5mol per g of dry sediment per day)" else "Rate between sampling times (\u00b5mol per g of dry sediment per day)"
+    nota <- paste0("Wet treatment, n = ", max(dat$n), " bottles per point (fewer where noted in the table). ",
+                   if (t0) "CO2: the 24 h rate of each sampling time is applied to the interval that ends there and accumulated from t0."
+                   else "CO2: the 24 h rate measured at each sampling time is applied to the interval that ends at that time.")
+    base <- function(dd, formas, lineas) {
+        ggplot(dd, aes(tiempo, media, colour = site, shape = serie, linetype = serie, group = interaction(site, serie))) +
+            geom_hline(yintercept = 0, linetype = "dotted", colour = "grey55", linewidth = 0.4) +
+            geom_line(position = dod, linewidth = 0.7) +
+            geom_errorbar(aes(ymin = media - SD, ymax = media + SD), width = 0.12, position = dod, linewidth = 0.5, linetype = "solid") +
+            geom_point(position = dod, size = 3) +
+            facet_wrap(~ site, nrow = 1, labeller = labeller(site = etiq_site)) +
+            scale_x_continuous(breaks = 1:4, labels = etiq_x) + scale_colour_manual(values = col_site, guide = "none") +
+            scale_shape_manual(values = formas, name = NULL) + scale_linetype_manual(values = lineas, name = NULL)
+    }
+    f1 <- base(dat, c(16, 17, 15), c("solid", "dashed", "dotted")) +
+        labs(x = xlab, y = ylab, title = paste0("Carbon and calcium rates ", if (t0) "relative to the start of the experiment" else "between consecutive sampling times"),
+             subtitle = "Dot = mean; bars = SD among bottles. DIC and CO2 as \u00b5mol C; Ca as \u00b5mol Ca.", caption = nota) + tema
+    f2 <- base(fig2, c(16, 15), c("solid", "dotted")) + guides(shape = guide_legend(nrow = 2), linetype = guide_legend(nrow = 2)) +
+        labs(x = xlab, y = ylab, title = paste0("Dissolved Ca change versus net DIC production", if (t0) ", relative to t0" else ", between consecutive sampling times"),
+             subtitle = "Calcite dissolution releases Ca and DIC in a 1:1 ratio, so the two lines would overlap if it were the only process. Mean \u00b1 SD.",
+             caption = nota) + tema
+    print(f1); ggsave(file.path(carpeta_sal, paste0("T25_fig", if (t0) 3 else 1, "_tasas_", if (t0) "vs_t0" else "vs_anterior", ".png")), f1, width = 10, height = 5.2, dpi = 300)
+    print(f2); ggsave(file.path(carpeta_sal, paste0("T25_fig", if (t0) 4 else 2, "_DIC_neto_vs_Ca_", if (t0) "vs_t0" else "vs_anterior", ".png")), f2, width = 10, height = 5.2, dpi = 300)
+}
+sintesis("anterior")
+sintesis("t0")
+cat("\nListo. Archivos en: ", carpeta_sal, "\n", sep = "")
