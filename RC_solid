@@ -1,0 +1,150 @@
+
+# ======================================================================================================================
+#  TEMA 26. CALCITA POR CADA METODO, MATERIA ORGANICA y 13PIC.   Script NUEVO. SIN pruebas estadisticas. A negro, B celeste. Figuras en ingles.
+#  FIGURA 1: % de CaCO3 del sedimento segun cada metodo (XRD, ICP, LOI, calcimetria). Todos con promedio +- SD:
+#            XRD = 3 replicas del sedimento inicial (se escriben arriba, en xrd_rep); ICP = botellas de t0 initial (Dry + Wet), CaCO3 = Ca del sedimento
+#            (Ca_sediment_ST_mmol) x 100.09 / peso seco; LOI y calcimetria = botellas de t0 (initial y final, Dry y Wet).
+#  FIGURA 2: materia organica (OM content %, LOI) por tiempo, sitio y tratamiento (Dry/Wet): promedio +- SD y cada botella.
+#  FIGURA 3: d13C del carbonato (13PIC, IRMS) en las botellas marcadas, por tiempo y sitio (hay solo 2 botellas por grupo y tiempo).
+#            Tabla con la fraccion de calcita MARCADA: x = (F_medida - F_nativa) / (F_marcaje - F_nativa), con F = R/(1+R), R = R_VPDB (1 + d/1000),
+#            F_nativa del d13C "NO labelled" de cada sitio y F_marcaje = 0.99. x = fraccion del C del carbonato que viene de la calcita marcada.
+#  Las columnas se buscan por su nombre (por patron), asi que no hay que renombrar nada; si falta alguna, el script lo dice.
+#  Salidas (carpeta T26_Calcita_OM_13PIC): T26_calcita_metodos.csv, T26_OM_tabla.csv, T26_13PIC_botellas.csv, T26_13PIC_tabla.csv y 3 figuras.
+# ======================================================================================================================
+library(tidyverse)
+
+archivo      <- "C:/Experimentcalcite/data/planilla_total.csv"
+carpeta_out  <- "C:/Experimentcalcite/resultados"
+codificacion <- "UTF-8"
+prefijo      <- "T26_Calcita_OM_13PIC"
+dias         <- c(0, 14, 28, 56, 77)
+excluir_ids  <- character(0)                       # p.ej. c("t4I-AW1") para quitar botellas raras
+col_site     <- c(A = "#1A1A1A", B = "#8DB3C9")
+etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
+carpeta_sal  <- file.path(carpeta_out, prefijo)
+dir.create(carpeta_sal, showWarnings = FALSE, recursive = TRUE)
+
+# --- 1) leer la planilla -------------------------------------------------------------------------------------------------------
+num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", as.character(x))))
+lineas <- readLines(archivo, n = 20, warn = FALSE, encoding = codificacion)
+fila_header <- grep("sample_id", lineas)[1]
+if (is.na(fila_header)) stop("No se encontro 'sample_id' en las primeras 20 lineas del archivo.")
+linea_hdr <- lineas[fila_header]
+sep <- if (grepl(";", linea_hdr)) ";" else if (grepl("\t", linea_hdr)) "\t" else ","
+pl <- read_delim(archivo, delim = sep, skip = fila_header - 1, col_types = cols(.default = col_character()),
+                 locale = locale(encoding = codificacion), na = c("", "NA"), show_col_types = FALSE)
+pl <- pl[, !grepl("^\\.\\.\\.[0-9]+$", names(pl))]
+# --- XRD: 3 replicas del sedimento inicial (% CaCO3). Se calcula el promedio y la SD aqui (editables). ---------------------------------------
+xrd_rep <- tribble(~site, ~r1, ~r2, ~r3,
+                   "A", 38.7, 41.9, 41.3,
+                   "B", 40.6, 40.3, 40.4)
+# --- ICP: Ca del sedimento de t0 (mmol por botella), promedio y SD (editables). Se pasa a % de CaCO3 con la masa molar y el peso seco medio de las
+#     botellas de t0 initial de cada sitio:  % CaCO3 = mmol Ca x 100.09 / 1000 / peso seco (g) x 100.  La SD se convierte igual (no incluye la variacion del peso).
+icp_t0 <- tribble(~site, ~Ca_mmol, ~SD_mmol,
+                  "A", 75.05966294, 1.677922439,
+                  "B", 79.77751073, 0.560071437)
+M_CaCO3 <- 100.09                           # g/mol
+R_VPDB <- 0.0111802
+F_marcaje <- 0.99
+buscar <- function(patron, que) {
+    k <- grep(patron, names(pl), ignore.case = TRUE, perl = TRUE)
+    if (length(k) == 0) { cat("AVISO: no encuentro la columna de", que, "(patron:", patron, ")\n"); return(rep(NA_real_, nrow(pl))) }
+    if (length(k) > 1) cat("AVISO: varias columnas para", que, ":", paste(names(pl)[k], collapse = " | "), "-> uso la primera\n")
+    cat("  ", que, "<-", names(pl)[k[1]], "\n"); num(pl[[k[1]]])
+}
+cat("\nColumnas usadas:\n")
+d <- tibble(sample_id = pl$sample_id, tiempo = as.integer(gsub("\\D", "", pl$extraction_time)), stage = tolower(pl$stage),
+            trt = factor(pl$treatment, levels = c("Dry", "Wet")), site = factor(pl$site, levels = c("A", "B")),
+            OM = buscar("^OM content", "materia organica"),
+            XRD = buscar("^CaCO3_XRD", "CaCO3 XRD"), ICP = buscar("^CaCO3_ICP", "CaCO3 ICP"),
+            LOI = buscar("^CaCO.{0,2}_?LOI", "CaCO3 LOI"), Calcimetria = buscar("^CaCO3_calcimetry", "CaCO3 calcimetria"),
+            d13_lab = buscar("^13PIC_irms_labelled", "13PIC marcado (permil)"), d13_nat = buscar("^13PIC_irms_NO", "13PIC nativo (permil)"),
+            Ca_sed = buscar("^Ca_sediment_ST_mmol", "Ca del sedimento (mmol por botella)"), Sed_g = buscar("^Sed_init_dry_g", "peso seco inicial (g)")) %>%
+    filter(!is.na(site), !is.na(trt), !is.na(tiempo), !sample_id %in% excluir_ids)
+for (k in c("XRD", "ICP", "LOI", "Calcimetria")) d[[k]][!is.na(d[[k]]) & (d[[k]] <= 0 | d[[k]] > 100)] <- NA_real_   # valores imposibles fuera
+
+tema <- theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(), legend.position = "bottom", plot.title = element_text(face = "bold", size = 12),
+          strip.text = element_text(face = "bold", size = 12))
+col_s <- scale_colour_manual(values = col_site, labels = etiq_site, name = "Sediment")
+imprimir <- function(x) print(x %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf, width = Inf)
+dod <- position_dodge(width = 0.5)
+
+# --- FIGURA 1: % CaCO3 por metodo ---------------------------------------------------------------------------------------------------
+lg <- d %>% filter(tiempo == 0) %>%                                     # LOI y calcimetria: solo las botellas de t0 (initial y final, Dry y Wet)
+    pivot_longer(c(LOI, Calcimetria), names_to = "metodo", values_to = "v") %>% filter(!is.na(v)) %>%
+    mutate(metodo = factor(metodo, levels = c("XRD", "ICP", "LOI", "Calcimetria"), labels = c("XRD", "ICP (Ca)", "LOI", "Calcimetry")))
+# XRD: promedio y SD de las 3 replicas
+xrd <- xrd_rep %>% pivot_longer(c(r1, r2, r3), values_to = "v") %>% mutate(site = factor(site, levels = c("A", "B")))
+unico_xrd <- xrd %>% group_by(site) %>% summarise(n = n(), media = mean(v), SD = sd(v), minimo = min(v), maximo = max(v), .groups = "drop") %>% mutate(metodo = "XRD")
+# ICP: Ca de t0 (mmol) -> % CaCO3 con el peso seco medio de las botellas de t0 initial de cada sitio
+masa <- d %>% filter(tiempo == 0, stage == "initial", !is.na(Sed_g)) %>% group_by(site) %>% summarise(Sed_g_medio = mean(Sed_g), .groups = "drop")
+unico_icp <- icp_t0 %>% mutate(site = factor(site, levels = c("A", "B"))) %>% left_join(masa, by = "site") %>%
+    mutate(n = NA_integer_, media = Ca_mmol * M_CaCO3 / 1000 / Sed_g_medio * 100, SD = SD_mmol * M_CaCO3 / 1000 / Sed_g_medio * 100,
+           minimo = NA_real_, maximo = NA_real_, metodo = "ICP (Ca)")
+cat("\nICP: Ca de t0 pasado a % de CaCO3 (peso seco medio de las botellas de t0 initial) frente al valor fijo de la hoja (CaCO3_ICP):\n")
+print(as.data.frame(unico_icp %>% select(site, Ca_mmol, SD_mmol, Sed_g_medio, media, SD) %>%
+                    left_join(d %>% group_by(site) %>% summarise(valor_hoja = mean(ICP, na.rm = TRUE)), by = "site") %>%
+                    mutate(across(where(is.numeric), ~ signif(.x, 4)))), row.names = FALSE)
+cat("(si 'media' y 'valor_hoja' no coinciden, el CaCO3_ICP de la hoja no sale del Ca de t0 con ese peso seco: revisalo)\n")
+unico_icp <- unico_icp %>% select(site, n, media, SD, minimo, maximo, metodo)
+unico <- bind_rows(unico_xrd, unico_icp) %>% mutate(metodo = factor(metodo, levels = levels(lg$metodo)))
+tab1 <- lg %>% group_by(metodo, site) %>% summarise(n = n(), media = mean(v), SD = sd(v), minimo = min(v), maximo = max(v), .groups = "drop") %>%
+    bind_rows(unico) %>% arrange(metodo, site)
+cat("\n=== FIGURA 1: % de CaCO3 por metodo y sitio. XRD = promedio de 3 replicas; ICP = botellas de t0 initial; LOI y calcimetria = botellas ===\n")
+imprimir(tab1)
+write.csv2(tab1, file.path(carpeta_sal, "T26_calcita_metodos.csv"), row.names = FALSE)
+bote <- lg
+resb <- tab1 %>% filter(metodo %in% c("LOI", "Calcimetry"))
+pts_unico <- xrd %>% transmute(site, metodo = factor("XRD", levels = levels(lg$metodo)), v)
+f1 <- ggplot() +
+    geom_point(data = bote, aes(metodo, v, colour = site), position = position_jitterdodge(jitter.width = 0.12, dodge.width = 0.5), size = 1.2, alpha = 0.3) +
+    geom_errorbar(data = resb, aes(metodo, ymin = media - SD, ymax = media + SD, colour = site), width = 0.15, position = dod, linewidth = 0.6) +
+    geom_point(data = resb, aes(metodo, media, colour = site), position = dod, size = 3.5) +
+    geom_point(data = pts_unico, aes(metodo, v, colour = site), position = position_jitterdodge(jitter.width = 0.1, dodge.width = 0.5), size = 1.2, alpha = 0.3) +
+    geom_errorbar(data = unico, aes(metodo, ymin = media - SD, ymax = media + SD, colour = site), width = 0.15, position = dod, linewidth = 0.6) +
+    geom_point(data = unico, aes(metodo, media, colour = site), position = dod, size = 4.5, shape = 18) +
+    scale_x_discrete(drop = FALSE) + col_s +
+    labs(x = NULL, y = "CaCO\u2083 (% of dry sediment)", title = "Calcite content of the sediment according to each method",
+         subtitle = "Diamond = mean \u00b1 SD of the initial sediment (XRD: 3 replicates; ICP: Ca of t0 bottles). Large dot = mean \u00b1 SD of the t0 bottles (LOI, calcimetry). Small points = single replicates (XRD) or t0 bottles (LOI, calcimetry).",
+         caption = paste0("n: XRD = 3 replicates per site; ICP = mean \u00b1 SD of the t0 sediment Ca; LOI A = ", tab1$n[tab1$metodo == "LOI" & tab1$site == "A"], ", B = ", tab1$n[tab1$metodo == "LOI" & tab1$site == "B"],
+                          "; calcimetry A = ", tab1$n[tab1$metodo == "Calcimetry" & tab1$site == "A"], ", B = ", tab1$n[tab1$metodo == "Calcimetry" & tab1$site == "B"], ".")) + tema
+print(f1); ggsave(file.path(carpeta_sal, "T26_fig1_CaCO3_por_metodo.png"), f1, width = 8, height = 5.5, dpi = 300)
+
+# --- FIGURA 2: materia organica ---------------------------------------------------------------------------------------------------------
+tab2 <- d %>% filter(!is.na(OM)) %>% group_by(trt, site, tiempo) %>% summarise(n = n(), media = mean(OM), SD = sd(OM), mediana = median(OM), maximo = max(OM), .groups = "drop")
+cat("\n=== FIGURA 2: materia organica (OM content %, LOI) por tratamiento, sitio y tiempo ===\n")
+imprimir(tab2)
+write.csv2(tab2, file.path(carpeta_sal, "T26_OM_tabla.csv"), row.names = FALSE)
+f2 <- ggplot(tab2, aes(tiempo, media, colour = site, group = site)) +
+    geom_point(data = d %>% filter(!is.na(OM)), aes(y = OM), position = position_dodge(width = 0.3), size = 1.3, alpha = 0.3) +
+    geom_line(position = position_dodge(width = 0.3), linewidth = 0.7) +
+    geom_errorbar(aes(ymin = media - SD, ymax = media + SD), width = 0.12, position = position_dodge(width = 0.3), linewidth = 0.5) +
+    geom_point(position = position_dodge(width = 0.3), size = 3) +
+    facet_wrap(~ trt, nrow = 1) + scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4)) + col_s +
+    labs(x = "Sampling time", y = "Organic matter (% of dry sediment, LOI)", title = "Organic matter content of the sediment",
+         subtitle = "Dot = mean; bars = SD among bottles; small points = single bottles (initial and final together).") + tema
+print(f2); ggsave(file.path(carpeta_sal, "T26_fig2_materia_organica.png"), f2, width = 9, height = 5, dpi = 300)
+
+# --- FIGURA 3: 13PIC ------------------------------------------------------------------------------------------------------------------------
+F_de <- function(del) { R <- R_VPDB * (1 + del / 1000); R / (1 + R) }
+nat <- d %>% filter(!is.na(d13_nat)) %>% group_by(site) %>% summarise(d13_nat = mean(d13_nat), .groups = "drop") %>% mutate(F_nat = F_de(d13_nat))
+p13 <- d %>% filter(!is.na(d13_lab)) %>% select(sample_id, trt, site, tiempo, stage, d13_lab) %>% left_join(nat, by = "site") %>%
+    mutate(F_med = F_de(d13_lab), x_marcada_pct = 100 * (F_med - F_nat) / (F_marcaje - F_nat))
+cat("\n=== FIGURA 3: botellas con 13PIC (d13C del carbonato, permil) y fraccion de calcita marcada (% del C del carbonato) ===\n")
+cat("Revisa que los codigos sean los esperados: normalmente las botellas 1 y 4 de los grupos initial de t0, t1 y t4.\n")
+imprimir(p13 %>% select(sample_id, trt, site, tiempo, stage, d13_lab, x_marcada_pct))
+write.csv2(p13, file.path(carpeta_sal, "T26_13PIC_botellas.csv"), row.names = FALSE)
+tab3 <- p13 %>% group_by(trt, site, tiempo) %>% summarise(n = n(), d13C_media = mean(d13_lab), d13C_SD = sd(d13_lab),
+                                                        x_marcada_pct_media = mean(x_marcada_pct), .groups = "drop")
+cat("\n--- 13PIC por grupo y tiempo ---\n"); imprimir(tab3)
+write.csv2(tab3, file.path(carpeta_sal, "T26_13PIC_tabla.csv"), row.names = FALSE)
+f3 <- ggplot(tab3, aes(tiempo, d13C_media, colour = site, group = site)) +
+    geom_point(data = p13, aes(y = d13_lab), position = position_dodge(width = 0.3), size = 2, alpha = 0.55) +
+    geom_line(position = position_dodge(width = 0.3), linewidth = 0.7) +
+    geom_point(position = position_dodge(width = 0.3), size = 3.5, shape = 18) +
+    facet_wrap(~ trt, nrow = 1) + scale_x_continuous(breaks = 0:4, labels = paste0("t", 0:4)) + col_s +
+    labs(x = "Sampling time", y = "\u03b413C of the carbonate (\u2030 VPDB)", title = "13C of the carbonate in the labelled sediment",
+         subtitle = "Small points = single bottles (only 2 per group and time); diamond = mean. The unlabelled sediment is about -4 to -5 \u2030.") + tema
+print(f3); ggsave(file.path(carpeta_sal, "T26_fig3_13PIC.png"), f3, width = 9, height = 5, dpi = 300)
+cat("\nListo. Archivos en: ", carpeta_sal, "\n", sep = "")
