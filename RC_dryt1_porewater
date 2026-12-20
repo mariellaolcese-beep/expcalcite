@@ -1,0 +1,128 @@
+# ======================================================================================================================
+#  TEMA 32. DRY EN t1: SOLO POREWATER (PW), COMPARADO CON WET.   Script NUEVO. SIN pruebas estadisticas. Sitio B (en A no quedo ninguna botella Dry con agua).
+#  Muestra: (1) la TABLA (n, promedio, SD) de tres variables del PW, en umol por g de sedimento seco por dia, frente a t0:  DIC | Ca disuelto | calcita marcada disuelta
+#           (2) la LISTA de botellas usadas con su valor (de donde sale cada numero) y las botellas Dry de t1 que NO tienen agua (por eso n = 2 o 3)
+#           (3) una FIGURA con las tres variables, Dry y Wet, con cada botella como punto, el promedio, la SD y el n.
+#  COMO SE CALCULA (igual que el tema 28, capa PW):
+#     neto PW   = lo medido en el PW de la botella - lo que entro al PW (agua del sedimento):  DIC_PW_bottle - DIC_initial_sediment_bottle;  13C analogo;  Ca_fin_PW - Ca_sed_PW
+#     frente a t0 = neto PW de la botella - promedio del neto PW de las botellas initial de t0 del mismo sitio (Dry + Wet juntos)
+#     por g y por dia = x 1000 (mmol -> umol) / Sed_init_dry_g de la botella, y / 14 dias (t1)
+#     calcita marcada disuelta = (13C neto - DIC neto x F_fondo) / (F_marcaje - F_fondo),  F_marcaje = 0.99,  F_fondo = Viladrau (d13C -16.3 permil)
+#  Salidas (carpeta T32_Dry_t1_porewater): T32_tabla.csv, T32_botellas.csv, T32_todas_las_botellas_por_capa.csv, T32_control_suma.csv y la figura T32_fig_Dry_t1_PW.png.
+# ======================================================================================================================
+library(tidyverse)
+
+archivo      <- "C:/Experimentcalcite/data/planilla_total.csv"
+carpeta_out  <- "C:/Experimentcalcite/resultados"
+codificacion <- "UTF-8"
+prefijo      <- "T32_Dry_t1_porewater"
+dias         <- c(0, 14, 28, 56, 77)
+excluir_ids  <- character(0)                       # p.ej. c("t4I-AW1") para quitar botellas raras
+col_site     <- c(A = "#1A1A1A", B = "#8DB3C9")
+etiq_site    <- c(A = "A (low organic matter)", B = "B (high organic matter)")
+carpeta_sal  <- file.path(carpeta_out, prefijo)
+dir.create(carpeta_sal, showWarnings = FALSE, recursive = TRUE)
+
+# --- 1) leer la planilla -------------------------------------------------------------------------------------------------------
+num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", as.character(x))))
+lineas <- readLines(archivo, n = 20, warn = FALSE, encoding = codificacion)
+fila_header <- grep("sample_id", lineas)[1]
+if (is.na(fila_header)) stop("No se encontro 'sample_id' en las primeras 20 lineas del archivo.")
+linea_hdr <- lineas[fila_header]
+sep <- if (grepl(";", linea_hdr)) ";" else if (grepl("\t", linea_hdr)) "\t" else ","
+pl <- read_delim(archivo, delim = sep, skip = fila_header - 1, col_types = cols(.default = col_character()),
+                 locale = locale(encoding = codificacion), na = c("", "NA"), show_col_types = FALSE)
+pl <- pl[, !grepl("^\\.\\.\\.[0-9]+$", names(pl))]
+R_VPDB <- 0.0111802; F_marcaje <- 0.99
+F_fondo <- { r <- R_VPDB * (1 - 16.3 / 1000); r / (1 + r) }
+
+# columnas: medido en cada capa, entrada en cada capa, factor a umol y neto total de la hoja (para el control)
+cols <- tribble(
+    ~var,    ~ol_med,                 ~pw_med,                 ~ol_in,                    ~pw_in,                              ~mult, ~hoja,
+    "DIC",   "DIC_OL_bottle_mmol",    "DIC_PW_bottle_mmol",    "DIC_add_vild_total_mmol", "DIC_initial_sediment_bottle_mmol",  1000,  "DIC_neto_agua_total_mmol",
+    "C13",   "13DIC_OL_bottle_umol",  "13DIC_PW_bottle_umol",  "13DIC_add_vilad_umol",    "13C_initial_water_sed_bottle_umol", 1,     "13DIC_neto_bottle_umol",
+    "Ca",    "Ca_fin_OL_mmol",        "Ca_fin_PW_mmol",        "Ca_vd_tt_mmol",           "Ca_sed_PW_mmol",                    1000,  "Ca_neto_watertotal_mmol")
+# nombres alternativos (por si la hoja cambio un nombre): si falta el primero se usa el segundo
+alias <- c("13C_initial_water_sed_bottle_umol" = "13DIC_initial_water_sed_bottle_umol")
+for (k in names(alias)) if (!k %in% names(pl) && alias[[k]] %in% names(pl)) { names(pl)[names(pl) == alias[[k]]] <- k; cat("Uso la columna", alias[[k]], "como", k, "\n") }
+need <- c("sample_id", "extraction_time", "stage", "treatment", "site", "Sed_init_dry_g", unlist(cols[, c("ol_med", "pw_med", "ol_in", "pw_in")]))
+faltan <- setdiff(need, names(pl))
+if (length(faltan) > 0) { cat("\nFALTAN estas columnas en la planilla (una por linea):\n", paste0("  - ", faltan, collapse = "\n"), "\n", sep = ""); stop("Revisa los nombres de arriba.") }
+g <- function(n) num(pl[[n]])
+intervalo <- c(NA, 14, 14, 28, 21)
+
+base <- tibble(sample_id = pl$sample_id, tiempo = as.integer(gsub("\\D", "", pl$extraction_time)), stage = tolower(pl$stage),
+               trt = factor(pl$treatment, levels = c("Dry", "Wet")), site = factor(pl$site, levels = c("A", "B")), Sed_g = g("Sed_init_dry_g")) %>%
+    filter(!is.na(site), !is.na(trt), !is.na(tiempo), !sample_id %in% excluir_ids) %>% mutate(dia = dias[tiempo + 1])
+neto <- map_dfr(seq_len(nrow(cols)), function(i) {
+    x <- cols[i, ]
+    tibble(sample_id = pl$sample_id, var = x$var, OL = (g(x$ol_med) - g(x$ol_in)) * x$mult, PW = (g(x$pw_med) - g(x$pw_in)) * x$mult, OLin = g(x$ol_in) * x$mult,
+           hoja = if (x$hoja %in% names(pl)) g(x$hoja) * x$mult else NA_real_)
+})
+w <- base %>% left_join(neto, by = "sample_id") %>% pivot_wider(names_from = var, values_from = c(OL, PW, OLin, hoja)) %>%
+    mutate(OL_xs = OL_C13 - OL_DIC * F_fondo, PW_xs = PW_C13 - PW_DIC * F_fondo,                      # exceso de 13C por capa (umol)
+           OL_D = OL_xs / (F_marcaje - F_fondo), PW_D = PW_xs / (F_marcaje - F_fondo))
+# TOTAL (OL + PW). En Dry despues de t0 ya no hay agua sobrenadante (se seco): su OL cuenta como 0 medido, es decir neto OL = - lo que entro en OL.
+# Asi el total de Dry queda igual que en los temas 24 y 27. La linea de OL de Dry solo se dibuja donde hay OL medido (t0).
+w <- w %>% mutate(seco = trt == "Dry" & tiempo >= 1,
+                  OLe_DIC = ifelse(seco & is.na(OL_DIC), -OLin_DIC, OL_DIC), OLe_C13 = ifelse(seco & is.na(OL_C13), -OLin_C13, OL_C13),
+                  OLe_Ca = ifelse(seco & is.na(OL_Ca), -OLin_Ca, OL_Ca),
+                  T_DIC = OLe_DIC + PW_DIC, T_C13 = OLe_C13 + PW_C13, T_Ca = OLe_Ca + PW_Ca,
+                  T_D = (T_C13 - T_DIC * F_fondo) / (F_marcaje - F_fondo))
+# control: OL + PW frente al neto total de la hoja
+ctl <- bind_rows(
+    w %>% filter(!is.na(hoja_DIC), !is.na(OL_DIC), !is.na(PW_DIC)) %>% summarise(variable = "DIC (umol)", n = n(), dif_max_abs = max(abs(OL_DIC + PW_DIC - hoja_DIC))),
+    w %>% filter(!is.na(hoja_C13), !is.na(OL_C13), !is.na(PW_C13)) %>% summarise(variable = "13C (umol)", n = n(), dif_max_abs = max(abs(OL_C13 + PW_C13 - hoja_C13))),
+    w %>% filter(!is.na(hoja_Ca), !is.na(OL_Ca), !is.na(PW_Ca)) %>% summarise(variable = "Ca (umol)", n = n(), dif_max_abs = max(abs(OL_Ca + PW_Ca - hoja_Ca))))
+cat("\n=== CONTROL: neto OL + neto PW frente al neto total de la hoja (diferencia maxima, umol; debe ser ~0) ===\n")
+print(as.data.frame(ctl %>% mutate(dif_max_abs = signif(dif_max_abs, 3))), row.names = FALSE)
+write.csv2(ctl, file.path(carpeta_sal, "T32_control_suma.csv"), row.names = FALSE)
+
+# --- frente a t0, por g y por dia -----------------------------------------------------------------------------------------------------------------
+larga <- w %>% select(sample_id, tiempo, stage, trt, site, Sed_g, dia, OL_DIC, PW_DIC, T_DIC, OL_D, PW_D, T_D, OL_Ca, PW_Ca, T_Ca) %>%
+    pivot_longer(c(OL_DIC, PW_DIC, T_DIC, OL_D, PW_D, T_D, OL_Ca, PW_Ca, T_Ca), names_to = "k", values_to = "v") %>%
+    separate(k, c("capa", "variable"), sep = "_", extra = "merge") %>%
+    mutate(capa = ifelse(capa == "T", "Total", capa),
+           variable = case_when(variable == "D" ~ "Labelled calcite dissolved", variable == "DIC" ~ "Total DIC", variable == "Ca" ~ "Dissolved Ca", TRUE ~ variable))
+t0b <- larga %>% filter(tiempo == 0, stage == "initial") %>% group_by(variable, capa, site) %>% summarise(v_t0 = mean(v, na.rm = TRUE), .groups = "drop")
+prev <- larga %>% filter(stage == "initial") %>% group_by(variable, capa, site, trt, tiempo) %>% summarise(v_prev = mean(v, na.rm = TRUE), .groups = "drop") %>% mutate(tiempo = tiempo + 1)
+larga <- larga %>% left_join(t0b, by = c("variable", "capa", "site")) %>% left_join(prev, by = c("variable", "capa", "site", "trt", "tiempo")) %>%
+    mutate(vs_t0_g = (v - v_t0) / Sed_g, vs_t0_g_dia = ifelse(dia > 0, vs_t0_g / dia, NA_real_), vs_ant_g_dia = (v - v_prev) / Sed_g / intervalo[tiempo + 1])
+write.csv2(larga %>% filter(!is.na(v)) %>% arrange(variable, capa, sample_id), file.path(carpeta_sal, "T32_todas_las_botellas_por_capa.csv"), row.names = FALSE)
+
+# =====================================================================================================================================================
+# TABLA Y FIGURA: Dry y Wet en t1, sitio B, capa PW, frente a t0 por g y por dia
+# =====================================================================================================================================================
+imprimir <- function(x) print(x %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), n = Inf, width = Inf)
+vars  <- c("Total DIC", "Dissolved Ca", "Labelled calcite dissolved")
+nombres <- c("Total DIC" = "Total DIC in the porewater:\nchange per day since t0", "Dissolved Ca" = "Dissolved Ca in the porewater:\nchange per day since t0", "Labelled calcite dissolved" = "Labelled calcite dissolved in the porewater:\nrate per day since t0")
+dat <- larga %>% filter(capa == "PW", stage == "initial", tiempo == 1, site == "B", variable %in% vars, !is.na(vs_t0_g_dia)) %>%
+    mutate(variable = factor(variable, levels = vars, labels = nombres[vars]))
+tab <- dat %>% group_by(variable, trt) %>% summarise(n = n(), media = mean(vs_t0_g_dia), SD = sd(vs_t0_g_dia), .groups = "drop")
+cat("\n=== T32: porewater de t1, sitio B, frente a t0, umol por g de sedimento seco por dia (promedio y SD entre botellas initial) ===\n")
+imprimir(tab)
+write.csv2(tab, file.path(carpeta_sal, "T32_tabla.csv"), row.names = FALSE)
+cat("\n=== BOTELLAS USADAS: cada fila es una botella y su valor (umol/g/dia frente a t0). Asi se ve de donde sale cada promedio ===\n")
+bot <- dat %>% select(trt, sample_id, variable, vs_t0_g_dia) %>% pivot_wider(names_from = variable, values_from = vs_t0_g_dia) %>% arrange(trt, sample_id)
+imprimir(bot)
+write.csv2(bot, file.path(carpeta_sal, "T32_botellas.csv"), row.names = FALSE)
+sin <- base %>% filter(stage == "initial", tiempo == 1, site == "B") %>% anti_join(dat %>% distinct(sample_id), by = "sample_id") %>% arrange(trt, sample_id)
+cat("\n=== BOTELLAS initial de B en t1 SIN dato de PW (no tenian agua para medir): ===\n")
+print(as.data.frame(sin %>% select(sample_id, trt)), row.names = FALSE)
+
+tema <- theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(), plot.title = element_text(face = "bold", size = 12),
+          strip.text = element_text(face = "bold", size = 11), legend.position = "none")
+f <- ggplot(tab, aes(trt, media)) +
+    geom_hline(yintercept = 0, linetype = "dotted", colour = "grey55", linewidth = 0.4) +
+    geom_point(data = dat, aes(y = vs_t0_g_dia), colour = col_site[["B"]], size = 2.4, alpha = 0.55, position = position_jitter(width = 0.08, height = 0, seed = 1)) +
+    geom_errorbar(aes(ymin = media - SD, ymax = media + SD), width = 0.15, colour = "grey20", linewidth = 0.6) +
+    geom_point(colour = col_site[["B"]], size = 4.5, shape = 18) +
+    geom_point(colour = "grey20", size = 4.5, shape = 5, stroke = 0.6) +
+    geom_text(aes(label = paste0("n = ", n)), y = -Inf, vjust = -0.6, size = 3.4, colour = "grey25") +
+    facet_wrap(~ variable, nrow = 1, scales = "free_y", labeller = label_value) + scale_y_continuous(expand = expansion(mult = c(0.14, 0.06))) +
+    labs(x = NULL, y = "\u00b5mol per g of dry sediment per day, relative to t0",
+         title = "Dry vs Wet at t1, porewater only (sediment B)",
+         subtitle = "Each value = (porewater of the t1 bottle - mean porewater of the t0 bottles of B) / 14 days / g of dry sediment.\nBig diamond = mean; bars = SD among bottles; small points = single bottles; n under each group. Dry bottles kept only porewater; A had none.") + tema
+print(f); ggsave(file.path(carpeta_sal, "T32_fig_Dry_t1_PW.png"), f, width = 11, height = 5, dpi = 300)
+cat("\nListo. Archivos en: ", carpeta_sal, "\n", sep = "")
