@@ -1,0 +1,192 @@
+# ======================================================================================================================
+#  T40  SATURACION DE CALCITA (Omega, SI) Y SATURACION DE CO2 (pCO2, Sat_CO2 %)  -  WET Y DRY
+# ======================================================================================================================
+#  QUE HACE
+#   Para cada botella calcula, en el agua suprayacente (OL) y en el agua de poro (PW):
+#     - Omega calcita y SI = log10(Omega).   SI > 0 sobresaturada (tiende a precipitar); SI < 0 subsaturada (tiende a disolverse)
+#     - pCO2 del agua (ppm) = CO2 disuelto que deberia estar en equilibrio con el aire
+#     - Sat_CO2 (%) = pCO2 del agua / CO2 del aire x 100   (100 % = en equilibrio con el aire; >100 % = escapa CO2)
+#   Imprime en consola media +- SD por sitio, tratamiento y tiempo, y dibuja las figuras (tambien en RStudio).
+#
+#  OJO CON DRY
+#   Dry solo tiene OL en t0. Despues de t0 solo hay porewater (PW), asi que OL sale vacio. Los valores de PW de Dry
+#   son los MEDIDOS (sin restar Viladrau), porque Omega necesita la concentracion real del agua, no el neto.
+#
+#  FORMULAS
+#   alfa0 = 1 / (1 + K1/[H] + K1*K2/[H]^2)        fraccion de CO2 en el DIC
+#   alfa2 = 1 / (1 + [H]/K2 + [H]^2/(K1*K2))      fraccion de CO3 2- en el DIC
+#   pCO2  = DIC x alfa0 / kH                      (mol/L / (mol/L/atm) = atm -> ppm)
+#   Omega = gamma2^2 x [CO3] x [Ca] / Ksp
+#   I     = (3 Ca + 3 Mg + Na)/1000               (Ca, Mg, Na en mM)
+#   log10(gamma2) = -A x 4 x ( raiz(I)/(1+raiz(I)) - 0,3 I )    (Davies)
+# ======================================================================================================================
+
+library(tidyverse)
+
+# ----------------------------------------------------------------------------------------------------------------------
+#  0. CONSTANTES  <<< AQUI SE CAMBIAN >>>
+# ----------------------------------------------------------------------------------------------------------------------
+archivo      <- "C:/Experimentcalcite/data/planilla_total.csv"
+carpeta_out  <- "C:/Experimentcalcite/resultados"
+codificacion <- "UTF-8"
+
+pK1        <- 6.35      # pK1 del acido carbonico (~25 C)        <- igual que ctes_25C de tu planilla (6,3500)
+pK2        <- 10.34     # pK2 (~25 C)                            <- igual que tu planilla (10,3400)
+pKsp       <- 8.48      # pKsp calcita (~25 C, Plummer & Busenberg 1982)  <- el script antiguo decia 24 C: confirma
+kH         <- 0.0339    # Henry del CO2, mol/L/atm (25 C)        <- igual que k_mol_Latm de tu planilla
+A_davies   <- 0.509     # constante Debye-Huckel (agua, ~25 C)
+CO2_aire   <- 420       # ppm de CO2 del aire de referencia para Sat_CO2  <- CAMBIA por el valor que usaste en la planilla
+M_Mg       <- 24.305    # g/mol  (para pasar ppm -> mM)
+M_Na       <- 22.99     # g/mol
+DIC_min    <- 0.5       # mM: por debajo no se calcula (se considera no medido)
+pH_min     <- 6         # pH fuera de este rango se considera error de tipeo
+pH_max     <- 10
+
+col_site <- c(A = "#1A1A1A", B = "#8DB3C9")      # A negro, B celeste
+dias     <- c(t0 = 0, t1 = 14, t2 = 28, t3 = 56, t4 = 77)
+
+# ----------------------------------------------------------------------------------------------------------------------
+#  1. LEER LA PLANILLA
+# ----------------------------------------------------------------------------------------------------------------------
+num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", as.character(x))))
+lineas <- readLines(archivo, n = 20, warn = FALSE, encoding = codificacion)
+fila_header <- grep("sample_id", lineas)[1]
+if (is.na(fila_header)) stop("No se encontro 'sample_id' en las primeras 20 lineas.")
+sep <- if (grepl(";", lineas[fila_header])) ";" else if (grepl("\t", lineas[fila_header])) "\t" else ","
+pl <- read_delim(archivo, delim = sep, skip = fila_header - 1,
+                 col_types = cols(.default = col_character()),
+                 locale = locale(encoding = codificacion), na = c("", "NA"), show_col_types = FALSE)
+dir.create(carpeta_out, showWarnings = FALSE, recursive = TRUE)
+
+cols_need <- c("sample_id","extraction_time","stage","treatment","site",
+               "pH_OL","pH_PW","DIC_OL_mM","DIC_PW_mM","Ca_OL_mM","Ca_PW_mM",
+               "Mg_OL_ppm","Mg_PW_ppm","Na_OL_ppm","Na_PW_ppm")
+falta <- setdiff(cols_need, names(pl))
+if (length(falta) > 0) stop("Faltan columnas en la planilla: ", paste(falta, collapse = ", "))
+
+# ----------------------------------------------------------------------------------------------------------------------
+#  2. CALCULO POR BOTELLA Y COMPARTIMENTO
+# ----------------------------------------------------------------------------------------------------------------------
+calc_agua <- function(pH, DIC_mM, Ca_mM, Mg_ppm, Na_ppm) {
+  ok <- !is.na(pH) & pH > pH_min & pH < pH_max & !is.na(DIC_mM) & DIC_mM > DIC_min & !is.na(Ca_mM)
+  H  <- 10^(-pH); K1 <- 10^(-pK1); K2 <- 10^(-pK2)
+  a0 <- 1 / (1 + K1/H + K1*K2/H^2)
+  a2 <- 1 / (1 + H/K2 + H^2/(K1*K2))
+  Mg_mM <- ifelse(is.na(Mg_ppm), 0, Mg_ppm / M_Mg)
+  Na_mM <- ifelse(is.na(Na_ppm), 0, Na_ppm / M_Na)
+  I  <- (3*Ca_mM + 3*Mg_mM + Na_mM) / 1000
+  s  <- sqrt(I)
+  g2 <- 10^(-A_davies * 4 * (s/(1 + s) - 0.3*I))
+  Omega <- g2^2 * (DIC_mM/1000 * a2) * (Ca_mM/1000) / 10^(-pKsp)
+  pCO2  <- (DIC_mM/1000 * a0) / kH * 1e6
+  tibble(Omega = ifelse(ok, Omega, NA_real_),
+         SI    = ifelse(ok, log10(Omega), NA_real_),
+         pCO2_ppm = ifelse(ok, pCO2, NA_real_),
+         Sat_CO2  = ifelse(ok, pCO2 / CO2_aire * 100, NA_real_))
+}
+
+mk <- function(d, pre, nombre) {
+  bind_cols(
+    tibble(sample_id = d$sample_id, time = d$extraction_time, stage = d$stage,
+           trt = d$treatment, site = d$site, comp = nombre),
+    calc_agua(num(d[[paste0("pH_", pre)]]), num(d[[paste0("DIC_", pre, "_mM")]]),
+              num(d[[paste0("Ca_", pre, "_mM")]]), num(d[[paste0("Mg_", pre, "_ppm")]]),
+              num(d[[paste0("Na_", pre, "_ppm")]])))
+}
+res <- bind_rows(mk(pl, "OL", "OL"), mk(pl, "PW", "PW")) %>%
+  filter(!is.na(site), !is.na(trt), !is.na(time)) %>%
+  mutate(dia = dias[time])
+
+write.csv(res, file.path(carpeta_out, "T40_saturacion_por_botella.csv"), row.names = FALSE)
+
+# ----------------------------------------------------------------------------------------------------------------------
+#  3. CONSTANTES USADAS (se imprimen siempre)
+# ----------------------------------------------------------------------------------------------------------------------
+cat("\n=== CONSTANTES USADAS ===\n")
+print(data.frame(constante = c("pK1","pK2","pKsp calcita","kH (mol/L/atm)","A Davies","CO2 del aire (ppm)",
+                               "DIC minimo (mM)","pH valido"),
+                 valor = c(pK1, pK2, pKsp, kH, A_davies, CO2_aire, DIC_min, paste(pH_min, "-", pH_max))),
+      row.names = FALSE)
+
+# ----------------------------------------------------------------------------------------------------------------------
+#  4. TABLA media +- SD
+# ----------------------------------------------------------------------------------------------------------------------
+fmt <- function(m, s, n, d = 2) ifelse(n == 0, "-", sprintf(paste0("%.", d, "f +- %.", d, "f (n=%d)"), m, ifelse(is.na(s), 0, s), n))
+tab <- res %>%
+  group_by(site, trt, comp, time) %>%
+  summarise(n_SI  = sum(!is.na(SI)),
+            SI_m  = mean(SI, na.rm = TRUE),       SI_sd  = sd(SI, na.rm = TRUE),
+            Om_m  = mean(Omega, na.rm = TRUE),    Om_sd  = sd(Omega, na.rm = TRUE),
+            pCO2_m = mean(pCO2_ppm, na.rm = TRUE), pCO2_sd = sd(pCO2_ppm, na.rm = TRUE),
+            Sat_m = mean(Sat_CO2, na.rm = TRUE),  Sat_sd = sd(Sat_CO2, na.rm = TRUE),
+            .groups = "drop") %>%
+  filter(n_SI > 0) %>%
+  mutate(SI    = fmt(SI_m, SI_sd, n_SI, 2),
+         Omega = fmt(Om_m, Om_sd, n_SI, 2),
+         pCO2_ppm = fmt(pCO2_m, pCO2_sd, n_SI, 0),
+         Sat_CO2_pct = fmt(Sat_m, Sat_sd, n_SI, 0)) %>%
+  arrange(trt, comp, site, time) %>%
+  select(trt, comp, site, time, SI, Omega, pCO2_ppm, Sat_CO2_pct)
+cat("\n=== SATURACION (media +- SD) ===\n")
+print(as.data.frame(tab), row.names = FALSE, right = FALSE)
+write.csv(tab, file.path(carpeta_out, "T40_saturacion_tabla.csv"), row.names = FALSE)
+
+# ----------------------------------------------------------------------------------------------------------------------
+#  5. COMPARACION CON TUS COLUMNAS DE LA PLANILLA (si existen)
+# ----------------------------------------------------------------------------------------------------------------------
+comp_col <- function(col_pl, comp, var, etiqueta) {
+  if (!col_pl %in% names(pl)) return(invisible(NULL))
+  mio <- res %>% filter(comp == !!comp) %>% select(sample_id, mio = all_of(var))
+  suyo <- tibble(sample_id = pl$sample_id, suyo = num(pl[[col_pl]]))
+  j <- inner_join(mio, suyo, by = "sample_id") %>% filter(!is.na(mio), !is.na(suyo))
+  if (nrow(j) == 0) { cat(etiqueta, ": sin filas comparables\n"); return(invisible(NULL)) }
+  cat(sprintf("%-14s n=%3d  diferencia media (script - planilla) = %.2f  | max |dif| = %.2f\n",
+              etiqueta, nrow(j), mean(j$mio - j$suyo), max(abs(j$mio - j$suyo))))
+}
+cat("\n=== COMPARACION CON TU PLANILLA (si las dos coinciden, la diferencia es ~0) ===\n")
+comp_col("pCO2_OL_ppm", "OL", "pCO2_ppm", "pCO2_OL_ppm")
+comp_col("pCO2_PW_ppm", "PW", "pCO2_ppm", "pCO2_PW_ppm")
+comp_col("Sat_CO2_OL_%", "OL", "Sat_CO2", "Sat_CO2_OL_%")
+comp_col("Sat_CO2_PW_%", "PW", "Sat_CO2", "Sat_CO2_PW_%")
+comp_col("Sat_CaCO3", "OL", "Omega", "Sat_CaCO3 (OL)")
+
+# ----------------------------------------------------------------------------------------------------------------------
+#  6. FIGURAS (media +- SD; A negro, B celeste)
+# ----------------------------------------------------------------------------------------------------------------------
+tema <- theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), strip.text = element_text(face = "bold"),
+        legend.position = "bottom", plot.title = element_text(face = "bold"))
+
+resumen <- res %>%
+  pivot_longer(c(SI, Sat_CO2), names_to = "var", values_to = "valor") %>%
+  group_by(var, site, trt, comp, dia) %>%
+  summarise(m = mean(valor, na.rm = TRUE), s = sd(valor, na.rm = TRUE), n = sum(!is.na(valor)), .groups = "drop") %>%
+  filter(n > 0) %>%
+  mutate(s = ifelse(is.na(s), 0, s),
+         comp = recode(comp, OL = "Overlying water (OL)", PW = "Porewater (PW)"))
+
+pd <- position_dodge(width = 2.5)
+fig_SI <- ggplot(filter(resumen, var == "SI"), aes(dia, m, colour = site, group = site)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_line(position = pd) + geom_point(size = 2.2, position = pd) +
+  geom_errorbar(aes(ymin = m - s, ymax = m + s), width = 2, position = pd) +
+  facet_grid(trt ~ comp) +
+  scale_colour_manual(values = col_site, name = "Site") +
+  labs(title = "Calcite saturation index (SI = log10 \u03A9)",
+       subtitle = "SI > 0 supersaturated (precipitation tends); SI < 0 undersaturated (dissolution tends). Mean \u00B1 SD",
+       x = "Days since t0", y = "SI calcite") + tema
+fig_CO2 <- ggplot(filter(resumen, var == "Sat_CO2"), aes(dia, m, colour = site, group = site)) +
+  geom_hline(yintercept = 100, linetype = "dashed") +
+  geom_line(position = pd) + geom_point(size = 2.2, position = pd) +
+  geom_errorbar(aes(ymin = m - s, ymax = m + s), width = 2, position = pd) +
+  facet_grid(trt ~ comp, scales = "free_y") +
+  scale_colour_manual(values = col_site, name = "Site") +
+  labs(title = "CO2 saturation of the water",
+       subtitle = paste0("100 % = equilibrium with air (", CO2_aire, " ppm). Mean \u00B1 SD"),
+       x = "Days since t0", y = "CO2 saturation (%)") + tema
+
+print(fig_SI)
+print(fig_CO2)
+ggsave(file.path(carpeta_out, "T40_SI_calcita.png"), fig_SI, width = 9, height = 6, dpi = 200)
+ggsave(file.path(carpeta_out, "T40_Sat_CO2.png"),   fig_CO2, width = 9, height = 6, dpi = 200)
+cat("\nGuardado en:", carpeta_out, "\n")
